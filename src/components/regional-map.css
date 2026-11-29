@@ -38,7 +38,7 @@
   --map-height-limit: max(160px, 100svh - 175px);
   --map-plane-max: min(1050px, calc(var(--map-height-limit) * 1.142857));
   display: grid;
-  grid-template-columns: minmax(0, var(--map-plane-max)) clamp(78px, 12vw, 108px);
+  grid-template-columns: minmax(0, var(--map-plane-max)) clamp(52px, 8vw, 72px);
   justify-content: center;
   background: #dceff5;
 }
@@ -54,6 +54,7 @@
 .map-time-wheel {
   --ruler-paper: #fff9ed;
   --ruler-selection: var(--color-ink, #184939);
+  container-type: inline-size;
   position: relative;
   background: var(--ruler-paper);
   color: #365163;
@@ -132,8 +133,12 @@
   white-space: nowrap;
   pointer-events: none;
 }
+.map-time-wheel__readout > span {
+  white-space: normal;
+  text-wrap: balance;
+}
 .map-time-wheel__clock {
-  font-size: clamp(1.15rem, 2.3vw, 1.5rem);
+  font-size: min(1.5rem, 30cqi);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
