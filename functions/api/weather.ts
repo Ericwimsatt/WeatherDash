@@ -11,6 +11,8 @@ import {
   sourceSchema,
   rowSchemas,
   emptyBundle,
+  keyFor,
+  mergeBundles,
   type Source,
   type Row,
   type Bundle,
@@ -144,10 +146,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 };
 
 async function readWeather(db: D1Database, lat: number, lon: number, from: string, to: string) {
-  const snapshot = await db.prepare(
+  const snapshotQuery = db.prepare(
     "SELECT payload FROM weather_current WHERE latitude_e6=? AND longitude_e6=?",
-  ).bind(lat, lon).first<string>("payload");
-  if (snapshot) return JSON.parse(snapshot) as Bundle;
+  ).bind(lat, lon);
   const result = emptyBundle();
   const end = shiftDate(to, 1);
   const queries = tables.map((table) => {
@@ -157,7 +158,7 @@ async function readWeather(db: D1Database, lat: number, lon: number, from: strin
       `SELECT * FROM ${table} WHERE latitude_e6=? AND longitude_e6=? AND ${time}>=? AND ${time}<?`,
     ).bind(lat, lon, hourly ? midnight(from) : from, hourly ? midnight(end) : end);
   });
-  const responses = await db.batch(queries);
+  const [snapshots, ...responses] = await db.batch<Row | { payload: string }>([snapshotQuery, ...queries]);
   responses.forEach((r, i) => {
     (result[tables[i]] as Row[]) = r.results.map((raw) => {
       const { updated_at_pst, ...row } = raw as Row & { updated_at_pst: string };
@@ -175,7 +176,16 @@ async function readWeather(db: D1Database, lat: number, lon: number, from: strin
         .bind(...ids)
         .all<Source>()
     ).results;
-  return result;
+  const stored = snapshots.results[0];
+  if (!stored || !("payload" in stored)) return result;
+  const snapshot = JSON.parse(stored.payload) as Bundle;
+  for (const table of tables) {
+    const savedByKey = new Map(snapshot[table].map(row => [keyFor(table, row), row.source_retrieved_at_pst]));
+    (result[table] as Row[]) = result[table].filter(row =>
+      row.source_retrieved_at_pst >= (savedByKey.get(keyFor(table, row)) ?? ""),
+    );
+  }
+  return mergeBundles(snapshot, result);
 }
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!env.DB) return json({ error: "Database is not configured" }, 503);
@@ -244,26 +254,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const region = regionForLocation(location);
   try {
     const active = await env.DB.prepare(
-      `SELECT attempted_at FROM weather_refresh
+      `SELECT 1 AS active FROM weather_refresh
        WHERE region=? AND token=? AND completed_at IS NULL AND expires_at>?`,
-    ).bind(region, token, now).first<number>("attempted_at");
+    ).bind(region, token, now).first<number>("active");
     if (active === null) return json({ error: "Weather refresh claim expired" }, 409);
     const saved = await readWeather(env.DB, lat, lon, coverage.from, coverage.to);
     const payload = JSON.stringify(currentWeather(saved, fresh, now, coverage));
-    const store = env.DB.prepare(
+    const result = await env.DB.prepare(
       `INSERT INTO weather_current(latitude_e6,longitude_e6,refresh_started_at,payload)
        SELECT ?,?,attempted_at,? FROM weather_refresh
        WHERE region=? AND token=? AND completed_at IS NULL AND expires_at>?
        ON CONFLICT(latitude_e6,longitude_e6) DO UPDATE SET
        refresh_started_at=excluded.refresh_started_at,payload=excluded.payload
        WHERE excluded.refresh_started_at > weather_current.refresh_started_at`,
-    ).bind(lat, lon, payload, region, token, Date.now());
-    const cleanup = tables.map((table) => env.DB!.prepare(
-      `DELETE FROM ${table} WHERE latitude_e6=? AND longitude_e6=? AND EXISTS (
-         SELECT 1 FROM weather_current WHERE latitude_e6=? AND longitude_e6=? AND refresh_started_at=?
-       )`,
-    ).bind(lat, lon, lat, lon, active));
-    const [result] = await env.DB.batch([store, ...cleanup]);
+    ).bind(lat, lon, payload, region, token, Date.now()).run();
     if (!result.meta.changes) return json({ error: "Weather refresh claim already used or expired" }, 409);
     return json({ saved: true });
   } catch (error) {

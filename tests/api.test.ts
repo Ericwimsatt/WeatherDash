@@ -124,7 +124,7 @@ async function post(env: any, body: any, headers: Record<string, string> = {}) {
     }),
   } as any);
 }
-test("the API stores current weather, expires old forecasts, and keeps provenance", async () => {
+test("snapshots and legacy weather coexist without overwriting production rows", async () => {
   const { sqlite, env } = setup();
   const token = await tokenFor(env);
   const headers = { "X-Weather-Refresh": token };
@@ -133,27 +133,37 @@ test("the API stores current weather, expires old forecasts, and keeps provenanc
   sqlite.exec(`
     INSERT INTO locations VALUES(37781100,-122463500,'Inner Richmond','San Francisco');
     INSERT INTO data_sources(id,provider,dataset) VALUES('om:forecast:37.78:-122.46','open_meteo','forecast');
+    INSERT INTO data_sources(id,provider,dataset,station_id) VALUES('nws:KSFO','nws','station_observations','KSFO');
   `);
-  sqlite.prepare(`
+  const insertLegacy = sqlite.prepare(`
     INSERT INTO hourly_weather(latitude_e6,longitude_e6,hour_pst,data_kind,source_id,
       temperature_f,source_retrieved_at_pst,updated_at_pst) VALUES(?,?,?,?,?,?,?,?)
-  `).run(37781100, -122463500, observation.hour_pst, "forecast", "om:forecast:37.78:-122.46", 60, pst(), pst());
+  `);
+  insertLegacy.run(37781100, -122463500, observation.hour_pst, "forecast", "om:forecast:37.78:-122.46", 60, pst(), pst());
+  insertLegacy.run(37781100, -122463500, observation.hour_pst, "observation", "nws:KSFO", 55, pst(Date.now() - HOUR), pst());
   const response = await post(env, input, headers);
   assert.equal(response.status, 200, await response.clone().text());
   assert.equal((await post(env, input, headers)).status, 409);
-  const read = await onRequestGet({
+  const read = () => onRequestGet({
     env,
     request: new Request(
       `${baseUrl}/api/weather?lat_e6=37781100&lon_e6=-122463500&from=${observation.hour_pst.slice(0,10)}&to=${pstDate()}`,
     ),
   } as any);
-  assert.equal(read.status, 200);
-  const body: any = await read.json();
+  const saved = await read();
+  assert.equal(saved.status, 200);
+  const body: any = await saved.json();
   assert.equal(body.hourly_weather.length, 1);
   assert.equal(body.hourly_weather[0].temperature_f, 58);
   assert.equal(body.hourly_weather[0].data_kind, "observation");
   assert.equal(body.sources[0].id, "nws:KSFO");
-  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM hourly_weather").get()?.count, 0);
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM hourly_weather").get()?.count, 2);
+  assert.equal(sqlite.prepare("SELECT temperature_f FROM hourly_weather WHERE source_id='nws:KSFO'").get()?.temperature_f, 55);
+
+  sqlite.prepare("UPDATE hourly_weather SET temperature_f=61, source_retrieved_at_pst=? WHERE source_id='nws:KSFO'")
+    .run(pst(Date.now() + HOUR));
+  const updated: any = await (await read()).json();
+  assert.equal(updated.hourly_weather[0].temperature_f, 61);
   sqlite.close();
 });
 

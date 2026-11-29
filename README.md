@@ -74,8 +74,10 @@ calculation for the earliest visible date. All current regions use fixed
 - `weather_grid` holds one JSON forecast per region, grid version and day.
   Each frame has one cloud array and one rain array in grid-point order.
 
-The first refresh for a location carries forward usable rows from the
-`0001_weather.sql` tables and removes its migrated rows from those tables.
+Weather reads combine snapshots with usable rows from the legacy tables.
+When both contain the same record, the most recently retrieved version wins.
+The `liveDev` preview writes snapshots, grids, and refresh claims to the new
+tables. The production site can continue reading and writing the legacy tables.
 Reads also enforce the rolling coverage so elapsed forecasts stay hidden if no
 browser has refreshed recently. Client uploads remain client-reported data.
 The claim limits which client can upload for a region, and validation checks
