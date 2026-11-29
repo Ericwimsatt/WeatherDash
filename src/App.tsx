@@ -1,5 +1,6 @@
 import { colorToken, colorWithAlpha } from "./color-tokens.ts";
 import { useEffect, useMemo, useState } from "octane";
+import { RegionalMap } from "./components/RegionalMap.tsx";
 import { Chart } from "./components/Chart.tsx";
 import { DateRuler } from "./components/DateRuler.tsx";
 import { timeMarkers, uvCrossingMarkers } from "./data/chart-axis.ts";
@@ -100,6 +101,7 @@ type ForecastProps = {
   today: string;
   range: Range;
   timeline: ForecastTimeline;
+  daily: boolean;
 };
 
 const forecastDates = (today: string) =>
@@ -124,7 +126,7 @@ function hourlySamples<T extends { hour: string }>(days: T[][]) {
   });
 }
 
-function Daylight({ location, today, range, timeline }: ForecastProps) {
+function Daylight({ location, today, range, timeline, daily }: ForecastProps) {
   const query = useLocation(location, range);
   const bundle = query.data?.bundle;
   const pending = query.isFetching;
@@ -144,8 +146,16 @@ function Daylight({ location, today, range, timeline }: ForecastProps) {
       return { uv };
     });
   }, [bundle, today]);
-  const uvHours = useMemo(() => hourlySamples(days.map((day) => day.uv)), [days]);
-  const daylightMarkers = useMemo(() => [...sunMarkers, ...uvCrossingMarkers(uvHours, today)].sort((a, b) => a.x - b.x), [sunMarkers, uvHours, today]);
+  const uvHours = useMemo(() => daily
+    ? days.map((day, index) => {
+      const rows = day.uv;
+      const maxBy = (key: "uv_index" | "temperature") => rows.reduce<number | null>((max, row) => row[key] == null ? max : Math.max(max ?? -Infinity, row[key]!), null);
+      return { x: index - HISTORY_DAYS + .5, label: shiftDate(today, index - HISTORY_DAYS), uv_index: maxBy("uv_index"), temperature: maxBy("temperature"), rain: rows.reduce((sum, row) => sum + (row.rain ?? 0), 0) };
+    })
+    : hourlySamples(days.map((day) => day.uv)), [days, daily, today]);
+  const daylightMarkers = useMemo(() => daily
+    ? sunMarkers
+    : [...sunMarkers, ...uvCrossingMarkers(uvHours, today)].sort((a, b) => a.x - b.x), [daily, sunMarkers, uvHours, today]);
   const uvSeries = useMemo(() => [
     line(
       "UV index",
@@ -179,7 +189,7 @@ function Daylight({ location, today, range, timeline }: ForecastProps) {
   ], [uvHours]);
   const uvThresholds = useMemo(() => [{ value: 2, label: "UV 2", color: colorToken("warning") }], []);
   const hasRain = uvHours.some((row) => (row.rain ?? 0) > 0);
-  const hasRainToday = uvHours.some(({ hour, rain }) => hour.startsWith(today) && (rain ?? 0) > 0);
+  const hasRainToday = uvHours.some((row) => ("hour" in row ? row.hour.startsWith(today) : row.x >= 0 && row.x < 1) && (row.rain ?? 0) > 0);
   const hasWeather = uvHours.some((row) => row.uv_index != null || row.temperature != null);
   return (
     <section className="card" id="irCard" aria-label="Daylight">
@@ -187,8 +197,8 @@ function Daylight({ location, today, range, timeline }: ForecastProps) {
       <div className="daylight-chart">
         {hasWeather || hasRain ? (
           <Chart
-            title="UV Index, Temperature, and Precipitation"
-            label="Hourly UV index, temperature, and rainfall"
+            title={daily ? "Daily UV, Temperature, and Precipitation" : "UV Index, Temperature, and Precipitation"}
+            label={`${daily ? "Daily maximum" : "Hourly"} UV index and temperature, and ${daily ? "daily total" : "hourly"} rainfall`}
             description={`Sunrise ${sunTime(selectedSun?.sunrise_pst)}, sunset ${sunTime(selectedSun?.sunset_pst)}`}
             markers={daylightMarkers}
             samples={uvHours}
@@ -219,8 +229,8 @@ function Daylight({ location, today, range, timeline }: ForecastProps) {
     </section>
   );
 }
-function Swim({ location, inland, today, range, timeline }: ForecastProps & { inland: Location }) {
-  const query = useLocation(location, range, "swim"),
+function Swim({ location, inland, today, range, timeline, showFixedRuler, daily }: ForecastProps & { inland: Location; showFixedRuler: boolean }) {
+  const query = useLocation(location, range),
     inlandQuery = useLocation(inland, range);
   const bundle = query.data?.bundle;
   const inlandBundle = inlandQuery.data?.bundle;
@@ -239,6 +249,12 @@ function Swim({ location, inland, today, range, timeline }: ForecastProps & { in
       }));
     }));
   }, [bundle, today]);
+  const swimSamples = useMemo(() => daily ? forecastDates(today).map((day, index) => {
+    const rows = swimHours.filter((row) => row.hour.startsWith(day));
+    const heights = rows.map((row) => row.height).filter((v): v is number => v != null);
+    const winds = rows.map((row) => row.windSpeed).filter((v): v is number => v != null);
+    return { x: index - HISTORY_DAYS + .5, label: day, height: heights.length ? Math.max(...heights) : null, windSpeed: winds.length ? winds.reduce((a, b) => a + b, 0) / winds.length : null };
+  }) : swimHours, [daily, swimHours, today]);
   const runoffData = useMemo(() => {
     const local = bundle ?? emptyBundle(), upstream = inlandBundle ?? emptyBundle();
     const dates = [...forecastDates(today), shiftDate(today, FORECAST_DAYS + 1)];
@@ -286,13 +302,13 @@ function Swim({ location, inland, today, range, timeline }: ForecastProps & { in
   const swimSeries = useMemo(() => [
     line(
       "Tide height (ft)",
-      swimHours.map((row) => row.height),
+      swimSamples.map((row) => row.height),
       colorToken("ocean"),
       { yAxisID: "y", fill: "start" as const, backgroundColor: colorWithAlpha("ocean", .10) },
     ),
     line(
       "Wind (mph)",
-      swimHours.map((row) => row.windSpeed),
+      swimSamples.map((row) => row.windSpeed),
       colorToken("chart-today"),
       {
         type: "bar" as const,
@@ -303,7 +319,7 @@ function Swim({ location, inland, today, range, timeline }: ForecastProps & { in
         backgroundColor: colorWithAlpha("chart-today", .32),
       },
     ),
-  ], [swimHours]);
+  ], [swimSamples]);
   const runoffThresholds = useMemo(() => [
     {
       value: RUNOFF_LIMITS.local,
@@ -351,13 +367,13 @@ function Swim({ location, inland, today, range, timeline }: ForecastProps & { in
       )}
       <Status result={query.data} pending={pending} />
       <div className="swim-chart">
-        {swimHours.some((row) => row.height != null || row.windSpeed != null) ? (
+        {swimSamples.some((row) => row.height != null || row.windSpeed != null) ? (
           <Chart
             title={`${location.name} Tides and Wind`}
-            label="Hourly tide height and wind speed"
-            description="Tide height in feet relative to MLLW. Wind speed in miles per hour. High and low tide times are estimated from hourly readings."
-            markers={markers}
-            samples={swimHours}
+            label={`${daily ? "Daily maximum tide height" : "Hourly tide height"} and ${daily ? "average daily" : "hourly"} wind speed`}
+            description={daily ? "Daily maximum tide height and average wind speed." : "Tide height in feet relative to MLLW. Wind speed in miles per hour. High and low tide times are estimated from hourly readings."}
+            markers={daily ? [] : markers}
+            samples={swimSamples}
             today={today}
             timeline={timeline}
             datasets={swimSeries}
@@ -370,7 +386,7 @@ function Swim({ location, inland, today, range, timeline }: ForecastProps & { in
         )}
       </div>
       <WaterTemperature bundle={bundle} today={today} timeline={timeline} pending={pending} />
-      <DateRuler today={today} timeline={timeline} fixed />
+      {showFixedRuler && <DateRuler today={today} timeline={timeline} fixed />}
     </section>
   );
 }
@@ -453,15 +469,22 @@ function Region({
     </a>
   );
 }
-function ForecastHeading({ location, today, timeline }: {
+function ForecastModeButton({ daily, onToggle }: { daily: boolean; onToggle: () => void }) {
+  return <button className="forecast-mode-toggle" type="button" onClick={onToggle} aria-label={`Switch to ${daily ? "hourly" : "daily"} forecast`}>{daily ? "hourly" : "daily"}</button>;
+}
+
+function ForecastHeading({ location, today, timeline, daily, onToggle }: {
   location: Location;
   today: string;
   timeline: ForecastTimeline;
+  daily: boolean;
+  onToggle: () => void;
 }) {
   return (
     <div className="region-heading">
       <h2>{location.name}</h2>
       <DateRuler today={today} timeline={timeline} />
+      <ForecastModeButton daily={daily} onToggle={onToggle} />
     </div>
   );
 }
@@ -496,6 +519,7 @@ function RegionalTemperatures({ today, range, timeline, onNavigate }: {
 export function App() {
   const [today, setToday] = useState(pstDate());
   const [timeline] = useState(createForecastTimeline);
+  const [daily, setDaily] = useState(false);
   const [regionId, setRegionId] = useState(window.location.pathname.slice(1));
   const region = LOCATIONS.find((l) => l.id === regionId) || LOCATIONS[0],
     spot = SWIM_SPOTS[region.id],
@@ -576,11 +600,13 @@ export function App() {
         <span className="visually-hidden" id="forecast-instructions">
           Use the left and right arrow keys when a chart is focused to change dates.
         </span>
-        <ForecastHeading location={region} today={today} timeline={timeline} />
+        {!regionId && <RegionalMap today={today} range={range} timeline={timeline} onNavigate={navigate} />}
+        {regionId && <ForecastHeading location={region} today={today} timeline={timeline} daily={daily} onToggle={() => setDaily((value) => !value)} />}
+        {!regionId && <div className="forecast-mode-row"><ForecastModeButton daily={daily} onToggle={() => setDaily((value) => !value)} /></div>}
         <div className="card-grid">
-          <Daylight location={region} today={today} range={range} timeline={timeline} />
-          <Swim location={spot} inland={inland} today={today} range={range} timeline={timeline} />
-          <RegionalTemperatures today={today} range={range} timeline={timeline} onNavigate={navigate} />
+          <Daylight location={region} today={today} range={range} timeline={timeline} daily={daily} />
+          <Swim location={spot} inland={inland} today={today} range={range} timeline={timeline} daily={daily} showFixedRuler={Boolean(regionId)} />
+          {regionId && <RegionalTemperatures today={today} range={range} timeline={timeline} onNavigate={navigate} />}
         </div>
       </main>
     </>

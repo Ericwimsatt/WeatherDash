@@ -728,6 +728,32 @@ footer a {
   background: var(--color-ink);
   color: var(--location-ink);
 }
+.region-heading { position: sticky; }
+.region-heading h2 { padding-right: 100px; }
+.forecast-mode-toggle {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: transparent;
+  color: inherit;
+  font: 600 .8rem/1.2 var(--font-body);
+  cursor: pointer;
+}
+.region-heading > .forecast-mode-toggle {
+  position: absolute;
+  top: 8px;
+  right: var(--content-gutter, 16px);
+  z-index: 2;
+}
+.forecast-mode-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px var(--content-gutter, 16px);
+  background: var(--color-surface);
+}
+.forecast-mode-row .forecast-mode-toggle {
+  color: var(--color-ink);
+}
 .date-ruler-frame {
   position: relative;
   overflow: hidden;
@@ -767,7 +793,8 @@ footer a {
   padding-bottom: env(safe-area-inset-bottom);
 }
 .date-ruler-bottom canvas { height: 32px; }
-body { padding-bottom: calc(36px + env(safe-area-inset-bottom)); }
+body { padding-bottom: env(safe-area-inset-bottom); }
+body:has(.date-ruler-bottom) { padding-bottom: calc(36px + env(safe-area-inset-bottom)); }
 #bbCard .chart-wrap { display: block; width: 100%; }
 .forecast-chart { position: relative; }
 .chart-heading {

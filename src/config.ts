@@ -1,3 +1,4 @@
+import sfMapLocations from "./assets/maps/sf-locations.json" with { type: "json" };
 export type Location = {
   id: string;
   name: string;
@@ -152,6 +153,14 @@ export const LOCATIONS: Location[] = [
     group: "San Diego",
   },
 ];
+// Additional forecast samples for the SF map; display density is selected separately.
+export const SF_MAP_LOCATIONS: Location[] = sfMapLocations.map(l => ({ ...l, group: "San Francisco" }));
+export const SF_MAP_BEACHES: Location[] = [
+  { id: "map-ocean", name: "Ocean Beach", lon: -122.5108, lat: 37.7597 },
+  { id: "map-baker", name: "Baker Beach", lon: -122.4829, lat: 37.7946 },
+  { id: "map-crissy", name: "Crissy Field", lon: -122.448, lat: 37.8045 },
+  { id: "map-aquatic", name: "Aquatic Park", lon: -122.422, lat: 37.806 },
+];
 export const SWIM_SPOTS: Record<string, Location> = Object.fromEntries(
   Object.entries({
     innerRichmond: { name: "Baker Beach", lat: 37.7946, lon: -122.4829 },
@@ -185,7 +194,7 @@ export const coordKey = (l: Pick<Location, "lat" | "lon">) =>
   `${Math.round(l.lat * 1e6)},${Math.round(l.lon * 1e6)}`;
 export const ALL_LOCATIONS = [
   ...new Map(
-    [...LOCATIONS, ...Object.values(SWIM_SPOTS), INLAND].map((l) => [
+    [...LOCATIONS, ...SF_MAP_LOCATIONS, ...SF_MAP_BEACHES, ...Object.values(SWIM_SPOTS), INLAND].map((l) => [
       coordKey(l),
       l,
     ]),
@@ -221,3 +230,42 @@ export const NOAA_STATIONS: Record<
   "9414290": { name: "San Francisco", lat: 37.8063, lon: -122.4659 },
   "9410230": { name: "La Jolla", lat: 32.8669, lon: -117.2571 },
 };
+
+export const SF_MAP_BOUNDS = {
+  west: -122.522, east: -122.351, north: 37.820, south: 37.7091666667,
+};
+
+const sanDiegoCoordinates = new Set(
+  [LOCATIONS.find((location) => location.id === "encinitas")!, SWIM_SPOTS.encinitas].map(coordKey),
+);
+
+export const WEATHER_REGIONS = {
+  "bay-area": {
+    locations: ALL_LOCATIONS.filter((location) => !sanDiegoCoordinates.has(coordKey(location))),
+    waterLocations: [...SF_MAP_BEACHES, ...ALL_LOCATIONS.filter(
+      (location) => !sanDiegoCoordinates.has(coordKey(location)) && location.id.startsWith("swim-"),
+    )],
+    grid: { version: 1, bounds: SF_MAP_BOUNDS },
+  },
+  "san-diego": {
+    locations: ALL_LOCATIONS.filter((location) => sanDiegoCoordinates.has(coordKey(location))),
+    waterLocations: [SWIM_SPOTS.encinitas],
+    grid: null,
+  },
+} as const;
+
+export type WeatherRegion = keyof typeof WEATHER_REGIONS;
+export function weatherRegion(value: string | null): WeatherRegion | undefined {
+  if (value && Object.hasOwn(WEATHER_REGIONS, value)) return value as WeatherRegion;
+}
+
+const regionByCoordinate = new Map(Object.keys(WEATHER_REGIONS).flatMap((key) => {
+  const region = key as WeatherRegion;
+  return WEATHER_REGIONS[region].locations.map((location) => [coordKey(location), region] as const);
+}));
+
+export function regionForLocation(location: Location): WeatherRegion {
+  const region = regionByCoordinate.get(coordKey(location));
+  if (!region) throw new Error("Location has no weather region");
+  return region;
+}

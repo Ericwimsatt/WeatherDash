@@ -1,24 +1,10 @@
-import { coordKey, type Location } from "../config.ts";
-import {
-  emptyBundle,
-  mergeBundles,
-  changedRows,
-  tables,
-  type Bundle,
-  type Row,
-} from "../../shared/model.ts";
-import {
-  getJson,
-  cleanBundle,
-  fetchForecast,
-  fetchObservations,
-  fetchMarine,
-  fetchNoaa,
-  type Fetcher,
-  type Range,
-} from "./providers.ts";
-import { pstDate, shiftDate } from "../../shared/time.ts";
-export type Resource = "weather" | "swim";
+import { coordKey, regionForLocation, type Location } from "../config.ts";
+import { emptyBundle, mergeBundles, type Bundle } from "../../shared/model.ts";
+import { getJson, cleanBundle, type Fetcher, type Range } from "./providers.ts";
+import { WEATHER_READ_DAYS } from "../../shared/current-weather.ts";
+import { shiftDate } from "../../shared/time.ts";
+import { refreshWeather } from "./weather-refresh.ts";
+
 export type WeatherResult = {
   bundle: Bundle;
   pending: boolean;
@@ -30,155 +16,52 @@ export type LoadOptions = {
   signal?: AbortSignal;
   onData?: (data: WeatherResult) => void;
   fetcher?: Fetcher;
-  resource?: Resource;
 };
-export function databaseUrl(l: Location, range: Range) {
-  return `/api/weather?${new URLSearchParams({ lat_e6: String(Math.round(l.lat * 1e6)), lon_e6: String(Math.round(l.lon * 1e6)), from: range.from, to: range.to })}`;
+export function databaseUrl(location: Location, range: Range) {
+  return `/api/weather?${new URLSearchParams({
+    lat_e6: String(Math.round(location.lat * 1e6)),
+    lon_e6: String(Math.round(location.lon * 1e6)),
+    from: range.from,
+    to: range.to,
+  })}`;
 }
-export function locationQueryKey(
-  l: Location,
-  range: Range,
-  resource: Resource,
-) {
-  return ["location", coordKey(l), range.from, range.to, resource];
+export function locationQueryKey(location: Location, range: Range) {
+  return ["location", coordKey(location), range.from, range.to];
 }
-export async function publishChanges(
-  location: Location,
-  fresh: Bundle,
-  saved: Bundle,
-  fetcher: Fetcher = fetch,
-): Promise<void> {
-  for (const table of tables) {
-    const changed = changedRows(table, fresh[table] as Row[], saved[table]);
-    for (let i = 0; i < changed.length; i += 25) {
-      const rows = changed.slice(i, i + 25);
-      const ids = new Set(rows.map((r) => r.source_id));
-      const sources = fresh.sources.filter((s) => ids.has(s.id));
-      const response = await fetcher("/api/weather", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          location: {
-            latitude_e6: Math.round(location.lat * 1e6),
-            longitude_e6: Math.round(location.lon * 1e6),
-          },
-          table,
-          rows,
-          sources,
-        }),
-        signal: AbortSignal.timeout(18000),
-      });
-      if (!response.ok) throw new Error("Weather changes could not be saved");
-    }
-  }
-}
-// A failed database read/write never turns a successful provider read into failure.
-// Each primary source can complete independently. DB replies are always merged
-// underneath successful provider rows, irrespective of response order.
+
 export async function loadLocation(
   location: Location,
   range: Range,
-  options: LoadOptions = {},
+  { signal, onData, fetcher = fetch }: LoadOptions = {},
 ): Promise<WeatherResult> {
-  const { signal, onData, fetcher = fetch, resource = "weather" } = options;
-  let saved = emptyBundle(),
-    fresh = emptyBundle(),
-    databaseAvailable = false;
-  const failedSources: string[] = [];
-  const result = (pending: boolean, writeFailed = false): WeatherResult => ({
-    bundle: mergeBundles(saved, fresh),
-    pending,
-    failedSources: [...failedSources],
-    databaseAvailable,
-    writeFailed,
-  });
-  const emit = () => {
-    if (!signal?.aborted) onData?.(result(true));
-  };
-  const today = pstDate();
-  const forecastRange = { from: today, to: range.to };
-  const reads: Promise<void>[] = [];
-  // The weather endpoint accepts at most 15 calendar days per read.
-  for (let from = range.from; from <= range.to; from = shiftDate(from, 15)) {
-    const last = shiftDate(from, 14);
-    const to = last < range.to ? last : range.to;
-    reads.push(
-      getJson(databaseUrl(location, { from, to }), signal, fetcher)
-        .then((data) => {
-          saved = mergeBundles(saved, cleanBundle(data));
-          databaseAvailable = true;
-          emit();
-        })
-        .catch(() => {}),
-    );
-  }
-  const tasks: [string, () => Promise<Bundle>][] = [
-    [
-      "Open-Meteo forecast",
-      () => fetchForecast(location, range, signal, fetcher),
-    ],
-    [
-      "NWS observations",
-      () =>
-        fetchObservations(
-          location,
-          { from: range.from, to: today },
-          signal,
-          fetcher,
-        ),
-    ],
-  ];
-  if (resource === "swim")
-    tasks.push(
-      [
-        "Marine forecast",
-        () => fetchMarine(location, forecastRange, signal, fetcher),
-      ],
-      [
-        "NOAA tide predictions",
-        () =>
-          fetchNoaa(location, forecastRange, "predictions", signal, fetcher),
-      ],
-      [
-        "NOAA measured tides",
-        () =>
-          fetchNoaa(
-            location,
-            { from: range.from, to: today },
-            "water_level",
-            signal,
-            fetcher,
-          ),
-      ],
-      [
-        "NOAA water temperature",
-        () =>
-          fetchNoaa(
-            location,
-            { from: range.from, to: today },
-            "water_temperature",
-            signal,
-            fetcher,
-          ),
-      ],
-    );
-  const primary = tasks.map(async ([name, run]) => {
-    try {
-      const bundle = await run();
-      if (signal?.aborted) return;
-      fresh = mergeBundles(fresh, bundle);
-      emit();
-    } catch {
-      failedSources.push(name);
-      emit();
+  async function readWeather() {
+    const reads: Promise<Bundle>[] = [];
+    for (let from = range.from; from <= range.to; from = shiftDate(from, WEATHER_READ_DAYS)) {
+      const last = shiftDate(from, WEATHER_READ_DAYS - 1);
+      const to = last < range.to ? last : range.to;
+      reads.push(getJson(databaseUrl(location, { from, to }), signal, fetcher).then(cleanBundle));
     }
-  });
-  await Promise.all([...reads, ...primary]);
-  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-  const final = result(false);
-  // Do not await persistence before returning weather to the user.
-  publishChanges(location, fresh, saved, fetcher).catch(() => {
-    if (!signal?.aborted) onData?.({ ...final, writeFailed: true });
-  });
-  return final;
+    const settled = await Promise.allSettled(reads);
+    signal?.throwIfAborted();
+    const loaded = settled.flatMap((read) => read.status === "fulfilled" ? [read.value] : []);
+    return { bundle: loaded.reduce(mergeBundles, emptyBundle()), databaseAvailable: loaded.length > 0 };
+  }
+  const saved = await readWeather();
+  const status: WeatherResult = { ...saved, pending: false, failedSources: [], writeFailed: false };
+  if (!saved.databaseAvailable) return status;
+  onData?.({ ...status, pending: true });
+  try {
+    const refreshed = await refreshWeather(regionForLocation(location), fetcher);
+    signal?.throwIfAborted();
+    status.failedSources = refreshed.failedSources;
+    status.writeFailed = refreshed.writeFailed;
+    if (refreshed.reread) {
+      const latest = await readWeather();
+      if (latest.databaseAvailable) status.bundle = latest.bundle;
+    }
+  } catch {
+    signal?.throwIfAborted();
+    status.writeFailed = true;
+  }
+  return status;
 }

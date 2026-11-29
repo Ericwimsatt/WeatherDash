@@ -31,6 +31,19 @@ const coords = (l: Location) => ({
 const finite = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v);
 const rounded = (v: number, digits = 3) => Number(v.toFixed(digits));
+export class ProviderHttpError extends Error {
+  retryAt: number | undefined;
+
+  constructor(response: Response) {
+    super(`Source returned ${response.status}`);
+    const retry = response.headers.get("Retry-After");
+    if (response.status === 429 && retry) {
+      const time = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+      if (Number.isFinite(time) && time > Date.now()) this.retryAt = time;
+    }
+  }
+}
+
 export async function getJson(
   url: string,
   signal?: AbortSignal,
@@ -41,7 +54,7 @@ export async function getJson(
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: { Accept: "application/json" },
   });
-  if (!response.ok) throw new Error(`Source returned ${response.status}`);
+  if (!response.ok) throw new ProviderHttpError(response);
   const data: any = await response.json();
   if (data.error) throw new Error("Source data unavailable");
   return data;
@@ -482,24 +495,33 @@ export async function fetchNoaa(
         ? range.to
         : pstDate();
   if (range.from > end) return emptyBundle();
-  const p = new URLSearchParams({
+  const productParams = new URLSearchParams({
     station: tideStation(location),
     product,
-    from: range.from.replaceAll("-", ""),
-    to: end.replaceAll("-", ""),
+    begin_date: range.from.replaceAll("-", ""),
+    end_date: end.replaceAll("-", ""),
+    datum: "MLLW",
+    units: "english",
+    time_zone: "lst",
+    format: "json",
+    application: "WeatherDash",
   });
-  const data = await getJson(`/api/tides?${p}`, signal, fetcher);
+  if (product !== "water_level") productParams.set("interval", "h");
+  const data = await sharedJson(
+    `https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?${productParams}`,
+    fetcher,
+  );
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   return normalizeNoaa(data, location, product, pst());
 }
 export async function fetchMarine(
-  location: Location,
+  locations: readonly Location[],
   range: Range,
-  signal?: AbortSignal,
-  fetcher: Fetcher = fetch,
-): Promise<Bundle> {
+  fetcher: Fetcher,
+): Promise<Bundle[]> {
   const p = new URLSearchParams({
-    latitude: String(location.lat),
-    longitude: String(location.lon),
+    latitude: locations.map((location) => location.lat).join(","),
+    longitude: locations.map((location) => location.lon).join(","),
     hourly: "sea_surface_temperature",
     temperature_unit: "fahrenheit",
     timezone: "Etc/GMT+8",
@@ -508,9 +530,16 @@ export async function fetchMarine(
   });
   const data = await getJson(
     `https://marine-api.open-meteo.com/v1/marine?${p}`,
-    signal,
+    undefined,
     fetcher,
   );
+  const results = Array.isArray(data) ? data : [data];
+  if (results.length !== locations.length) throw new Error("Incomplete marine forecast batch");
+  const retrieved = pst();
+  return locations.map((location, i) => normalizeMarine(results[i], location, retrieved));
+}
+
+function normalizeMarine(data: any, location: Location, retrieved: string): Bundle {
   if (
     !Array.isArray(data.hourly?.time) ||
     data.hourly_units?.sea_surface_temperature !== "°F"
@@ -542,7 +571,7 @@ export async function fetchMarine(
         date_pst: date,
         data_kind: "forecast",
         source_id: source.id,
-        source_retrieved_at_pst: pst(),
+        source_retrieved_at_pst: retrieved,
         mean_temperature_f: rounded(
           values.reduce((a, b) => a + b, 0) / values.length,
         ),

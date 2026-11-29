@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { onRequestGet, onRequestPost } from "../functions/api/weather.ts";
-import { pst, pstDate, pstHour } from "../shared/time.ts";
+import { onRequestPost as claimRefresh, onRequestGet as refreshStatus } from "../functions/api/weather-refresh.ts";
+import { onRequestGet as readGrid, onRequestPost as writeGrid } from "../functions/api/weather-grid.ts";
+import { GRID_POINTS } from "../shared/weather-grid.ts";
+import { HOUR, pst, pstDate, pstHour, shiftDate } from "../shared/time.ts";
 // Exercise the actual handler and prepared SQL against SQLite, not a canned DB response.
 function setup() {
   const sqlite = new DatabaseSync(":memory:");
@@ -14,6 +17,7 @@ function setup() {
       "utf8",
     ),
   );
+  sqlite.exec(readFileSync(new URL("../migrations/0002_weather_refresh.sql", import.meta.url), "utf8"));
   function prepare(sql: string) {
     let values: any[] = [];
     const statement: any = {
@@ -22,6 +26,10 @@ function setup() {
         return statement;
       },
       all: async () => execute(),
+      first: async (column?: string) => {
+        const row = sqlite.prepare(sql).get(...values);
+        return (column && row ? row[column] : row) ?? null;
+      },
       run: async () => execute(),
     };
     function execute() {
@@ -60,7 +68,9 @@ function setup() {
 }
 const base = () => ({
   location: { latitude_e6: 37781100, longitude_e6: -122463500 },
-  table: "hourly_weather",
+  hourly_tides: [],
+  daily_water_temperature: [],
+  daily_sun_times: [],
   sources: [
     {
       id: "nws:KSFO",
@@ -69,11 +79,11 @@ const base = () => ({
       station_id: "KSFO",
     },
   ],
-  rows: [
+  hourly_weather: [
     {
       latitude_e6: 37781100,
       longitude_e6: -122463500,
-      hour_pst: pstHour(),
+      hour_pst: pstHour(Date.now() - HOUR),
       data_kind: "observation",
       source_id: "nws:KSFO",
       temperature_f: 58,
@@ -81,6 +91,29 @@ const base = () => ({
     },
   ],
 });
+const baseUrl = "https://weatherdash.pages.dev";
+
+function claim(env: any, region = "bay-area", token?: string, retryAt?: number) {
+  return claimRefresh({
+    env,
+    request: new Request(`${baseUrl}/api/weather-refresh?region=${region}`, {
+      method: "POST",
+      headers: token ? {
+        "X-Weather-Refresh": token,
+        ...(retryAt ? { "X-Open-Meteo-Retry-At": String(retryAt) } : {}),
+      } : {},
+    }),
+  } as any);
+}
+
+async function tokenFor(env: any) {
+  const response = await claim(env);
+  assert.equal(response.status, 200);
+  const { token } = await response.json() as { token: string };
+  assert.ok(token);
+  return token;
+}
+
 async function post(env: any, body: any, headers: Record<string, string> = {}) {
   return onRequestPost({
     env,
@@ -91,55 +124,120 @@ async function post(env: any, body: any, headers: Record<string, string> = {}) {
     }),
   } as any);
 }
-test("API persists a batch, GET round trips normalized values and repeat uploads are no-ops", async () => {
+test("the API stores current weather, expires old forecasts, and keeps provenance", async () => {
   const { sqlite, env } = setup();
+  const token = await tokenFor(env);
+  const headers = { "X-Weather-Refresh": token };
   const input = base();
-  const response = await post(env, input);
+  const observation = input.hourly_weather[0];
+  sqlite.exec(`
+    INSERT INTO locations VALUES(37781100,-122463500,'Inner Richmond','San Francisco');
+    INSERT INTO data_sources(id,provider,dataset) VALUES('om:forecast:37.78:-122.46','open_meteo','forecast');
+  `);
+  sqlite.prepare(`
+    INSERT INTO hourly_weather(latitude_e6,longitude_e6,hour_pst,data_kind,source_id,
+      temperature_f,source_retrieved_at_pst,updated_at_pst) VALUES(?,?,?,?,?,?,?,?)
+  `).run(37781100, -122463500, observation.hour_pst, "forecast", "om:forecast:37.78:-122.46", 60, pst(), pst());
+  const response = await post(env, input, headers);
   assert.equal(response.status, 200, await response.clone().text());
-  assert.equal(((await response.json()) as any).changed, 1);
-  assert.equal(((await (await post(env, input)).json()) as any).changed, 0);
+  assert.equal((await post(env, input, headers)).status, 409);
   const read = await onRequestGet({
     env,
     request: new Request(
-      `https://weatherdash.pages.dev/api/weather?lat_e6=37781100&lon_e6=-122463500&from=${pstDate()}&to=${pstDate()}`,
+      `${baseUrl}/api/weather?lat_e6=37781100&lon_e6=-122463500&from=${observation.hour_pst.slice(0,10)}&to=${pstDate()}`,
     ),
   } as any);
   assert.equal(read.status, 200);
   const body: any = await read.json();
+  assert.equal(body.hourly_weather.length, 1);
   assert.equal(body.hourly_weather[0].temperature_f, 58);
+  assert.equal(body.hourly_weather[0].data_kind, "observation");
   assert.equal(body.sources[0].id, "nws:KSFO");
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM hourly_weather").get()?.count, 0);
   sqlite.close();
 });
+
+test("concurrent claims have one winner per region and completion does not reset the cooldown", async () => {
+  const { sqlite, env } = setup();
+  const responses = await Promise.all([claim(env), claim(env), claim(env, "san-diego")]);
+  const states = await Promise.all(responses.map((response) => response.json())) as any[];
+  assert.equal(states.filter((state) => state.refresh).length, 2);
+  const active = states.find((state) => state.refresh);
+  assert.ok(states.some((state) => !state.refresh && state.refreshing));
+  assert.equal((await claim(env, "bay-area", active.token, Date.now() + 2 * HOUR)).status, 200);
+  const status = await refreshStatus({
+    env, request: new Request(`${baseUrl}/api/weather-refresh?region=bay-area`),
+  } as any);
+  assert.deepEqual(await status.json(), { refreshing: false });
+  assert.deepEqual(await (await claim(env)).json(), { refresh: false, refreshing: false });
+  sqlite.prepare("UPDATE weather_refresh SET attempted_at=? WHERE region='bay-area'").run(Date.now() - HOUR);
+  const next = await (await claim(env)).json() as any;
+  assert.equal(next.refresh, true);
+  assert.equal(next.openMeteo, false);
+  assert.notEqual(next.token, active.token);
+  assert.equal((await post(env, base(), { "X-Weather-Refresh": active.token })).status, 409);
+  sqlite.prepare("UPDATE weather_refresh SET expires_at=? WHERE region='bay-area'").run(Date.now() - 1);
+  assert.equal((await post(env, base(), { "X-Weather-Refresh": next.token })).status, 409);
+  assert.equal((await (await claim(env)).json() as any).refresh, false);
+  sqlite.close();
+});
+
+test("grid uploads require a region claim and serve the latest version only", async () => {
+  const { sqlite, env } = setup();
+  sqlite.prepare(`
+    INSERT INTO weather_grid(region,grid_version,date_pst,refresh_started_at,payload)
+    VALUES ('bay-area',1,?,0,'{}')
+  `).run(shiftDate(pstDate(), -1));
+  const token = await tokenFor(env);
+  const date = shiftDate(pstDate(), 1);
+  const url = `${baseUrl}/api/weather-grid?region=bay-area&date=${date}`;
+  const grid = { date, frames: { 0: { cloud: Array(GRID_POINTS).fill(40), rain: Array(GRID_POINTS).fill(0) } } };
+  const put = (value: unknown, claimToken: string) => writeGrid({
+    env,
+    request: new Request(url, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Weather-Refresh": claimToken },
+      body: JSON.stringify(value),
+    }),
+  } as any);
+  assert.equal((await put(grid, "wrong")).status, 409);
+  assert.equal((await put({ ...grid, frames: { 0: { cloud: [0], rain: [0] } } }, token)).status, 400);
+  assert.equal((await put(grid, token)).status, 200);
+  const read = await readGrid({ env, request: new Request(url) } as any);
+  assert.deepEqual(await read.json(), { grid });
+  assert.deepEqual(
+    { ...sqlite.prepare("SELECT count(*) AS count, provider, data_kind FROM weather_grid").get() },
+    { count: 1, provider: "open_meteo", data_kind: "forecast" },
+  );
+  sqlite.close();
+});
+
 test("API rejects cross-origin writes, invented stations, unknown coordinates and invalid fields", async () => {
   const { sqlite, env } = setup();
-  assert.equal(
-    (await post(env, base(), { Origin: "https://other.example" })).status,
-    403,
-  );
+  const headers = { "X-Weather-Refresh": await tokenFor(env) };
+  assert.equal((await post(env, base(), { ...headers, Origin: "https://other.example" })).status, 403);
+  assert.equal((await post(env, base())).status, 409);
   const station = base();
   station.sources[0].station_id = "FAKE";
-  assert.equal((await post(env, station)).status, 400);
+  assert.equal((await post(env, station, headers)).status, 400);
   const location = base();
   location.location.latitude_e6 = 0;
-  assert.equal((await post(env, location)).status, 400);
+  assert.equal((await post(env, location, headers)).status, 400);
   const extra = base();
-  (extra.rows[0] as any).arbitrary_sql = "DROP TABLE locations";
-  assert.equal((await post(env, extra)).status, 400);
-  assert.equal(
-    sqlite.prepare("SELECT count(*) as n FROM hourly_weather").get()!.n,
-    0,
-  );
+  (extra.hourly_weather[0] as any).arbitrary_sql = "DROP TABLE locations";
+  assert.equal((await post(env, extra, headers)).status, 400);
+  assert.equal(sqlite.prepare("SELECT count(*) as n FROM weather_current").get()!.n, 0);
   sqlite.close();
 });
+
 test("API exposes a missing binding as recoverable 503 and rejects oversized bodies", async () => {
   assert.equal((await post({}, base())).status, 503);
   const { sqlite, env } = setup();
   const response = await onRequestPost({
     env,
-    request: new Request("https://weatherdash.pages.dev/api/weather", {
+    request: new Request(`${baseUrl}/api/weather`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: " ".repeat(65537),
+      headers: { "Content-Type": "application/json", "X-Weather-Refresh": await tokenFor(env) },
+      body: " ".repeat(384 * 1024 + 1),
     }),
   } as any);
   assert.equal(response.status, 413);

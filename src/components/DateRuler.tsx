@@ -65,7 +65,7 @@ export function drawDateRuler(ctx: CanvasRenderingContext2D, width: number, top:
     gaps.push({ left: cursor, right: b });
     const gap = gaps.sort((a, b) => (b.right - b.left) - (a.right - a.left))[0];
     const date = shiftDate(today, day);
-    const label = options.primary ? forecastDateLabel(today, day, gap.right - gap.left < 150) : `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
+    const label = options.primary ? forecastDateLabel(today, day, gap.right - gap.left < 150) : `${date.slice(5, 7)}/${date.slice(8, 10)}/${date.slice(2, 4)}`;
     const size = ctx.measureText(label).width;
     if (gap.right - gap.left < size + 6) continue;
     const position = (gap.left + gap.right - size) / 2;

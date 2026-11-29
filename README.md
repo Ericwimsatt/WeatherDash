@@ -1,7 +1,7 @@
 # WeatherDash
 
 A client-rendered Octane weather dashboard on Cloudflare Pages, with TanStack
-Query and a normalized D1/SQLite database. Static assets are delivered by Pages;
+Query and a D1/SQLite database. Static assets are delivered by Pages;
 only `/api/*` invokes Functions. The original Sunline dashboard styling remains.
 
 ## Run locally
@@ -28,65 +28,63 @@ npm run functions:build
 
 ## Data flow
 
-The HTML has an immediate skeleton before JavaScript downloads. Octane renders
-the full dashboard without waiting for a query. Each location loads D1 and its
-primary sources concurrently. Provider results merge over DB results regardless
-of completion order, so a late DB read never overwrites successful fresh data.
-Weather sections can load and fail independently.
+The dashboard reads weather and map data from D1 first. A browser then asks
+`POST /api/weather-refresh?region=…` whether it should refresh. D1 grants one
+eight-minute upload claim per region, at most once every 60 minutes measured
+from the attempt. The cooldown still applies if the tab closes or a provider
+fails. Other browsers continue to read D1 and can briefly wait for an active
+refresh to finish.
 
-The client compares normalized values with DB rows and posts only changed/new
-rows in batches of 25. The API validates coordinates, sources, units/ranges and
-fixed PST timestamps, then executes parameterized UPSERTs. It independently skips
-identical values and preserves omitted fields. Persistence never blocks display;
-a failed write is visible and retried on the next refresh. There is no expiry or
-staleness policy and no snapshot-per-refresh history.
+The winning browser calls the providers and uploads the results with its claim.
+The API checks the region, coordinates, provider, station, row shape, and date
+range before merging each upload into D1. A failed feed leaves its existing
+valid coverage available. If a browser can read an Open-Meteo `Retry-After`
+header on a rate-limited response, D1 pauses Open-Meteo for that region until
+the requested time, up to 24 hours. NWS and NOAA can refresh during that pause.
 
-- **Forecast weather:** Open-Meteo; batched coordinates, imperial units.
-- **Recorded weather:** NWS station observations; station mappings are explicit
-  in `src/config.ts`. These are nearby station measurements, not sensors at each
-  requested coordinate. Units are converted to Fahrenheit, inches and mph.
-- **Tides:** NOAA station predictions for future hours, measured water levels
-  at exact hour boundaries for past hours, in feet relative to MLLW. The Pages
-  proxy allowlists stations/products and propagates upstream failures.
-- **Water temperature:** daily mean NOAA observations, with sample count and
-  partial-day flag; Open-Meteo marine forecasts for future days (and today until
-  observations are available).
-- **Sunrise/sunset:** daily astronomical times from Open-Meteo.
+- **Point forecasts and sun times:** Open-Meteo, with the region's coordinates
+  batched together.
+- **Cloud and rain:** Open-Meteo's 7×7 San Francisco grid, batched across the
+  forecast horizon.
+- **Recorded weather:** NWS station observations from the mappings in
+  `src/config.ts`. These are nearby station measurements. Exact hourly rain
+  intervals are retained for runoff calculations.
+- **Tides:** NOAA future predictions and measured levels at exact hour
+  boundaries, in feet relative to MLLW.
+- **Water temperature:** NOAA daily means, with sample count and partial-day
+  status, plus Open-Meteo marine forecasts for swim locations.
 
-Completed hourly intervals use observations per field. UV separately retains
-its full-day modeled curve (with observations preferred when available), so
-the daily maximum and chart do not lose morning hours as the day passes. Missing observations stay
-missing; archived forecast data never masquerades as recorded rain. Rain totals
-select a single station and exclude overlapping intervals. Exact interval bounds
-are preserved because stations often report at minutes other than `:00`. Partial
-coverage is visible; unknown rainfall never produces an all-clear runoff state.
-Current in-progress hours use forecasts. All time/day boundaries are fixed
-**PST (UTC−08:00, no daylight saving)**. See `user_todo.md` for follow-ups.
+Completed hours show observations where available. Missing observations appear
+as gaps. Elapsed cloud and rain grid frames and elapsed modeled UV do not
+become historical observations. The timeline has three visible history days.
+D1 retains up to seven preceding days of data to support the four-day runoff
+calculation for the earliest visible date. All current regions use fixed
+**PST (UTC−08:00, no daylight saving)**, including NOAA's local standard time.
 
 ## Database
 
-`migrations/0001_weather.sql` is the authoritative schema:
+`migrations/0002_weather_refresh.sql` adds three tables:
 
-- `locations`: latitude/longitude in integer microdegrees form a composite key.
-- `data_sources`: provider, dataset, station/model and actual source coordinates.
-- `hourly_weather`: temperature, UV, rain, wind and weather code, with optional
-  exact observation/rain interval timestamps.
-- `hourly_tides`: height and datum.
-- `daily_water_temperature`: daily mean, sample count, completeness.
-- `daily_sun_times`: sunrise and sunset.
+- `weather_refresh` holds the cooldown, current claim, and Open-Meteo backoff
+  for each configured region.
+- `weather_current` holds one current snapshot per coordinate. Refreshes
+  replace forecasts for the same hour or day, remove elapsed forecasts, and
+  preserve recent observations with their original source and data kind.
+  Snapshots use JSON so updating many hours takes one row write per location.
+- `weather_grid` holds one JSON forecast per region, grid version and day.
+  Each frame has one cloud array and one rain array in grid-point order.
 
-Each measurement is keyed to requested coordinates plus time/date, source and
-observation/forecast kind where relevant. Provider grid coordinates are source
-metadata, not replacement location keys. Future forecast values update in place;
-observations are separate rows. Adding an hourly field is an `ALTER TABLE ... ADD
-COLUMN` migration plus adapter/API/UI updates.
+The first refresh for a location carries forward usable rows from the
+`0001_weather.sql` tables and removes its migrated rows from those tables.
+Reads also enforce the rolling coverage so elapsed forecasts stay hidden if no
+browser has refreshed recently. Client uploads remain client-reported data.
+The claim limits which client can upload for a region, and validation checks
+the shape and source identifiers.
 
-Client uploads are validated but remain client-reported; schema validation does
-not authenticate provider provenance. Account credentials never enter browser
-code. The public ingest API limits batch size, body size, sources, coordinates
-and dates; deployment-level request limits can be added if public traffic needs
-it. Non-browser callers can still submit fabricated values, so independently
-verify source data before using this as an authoritative shared archive.
+`WEATHER_REGIONS` in `src/config.ts` defines the Bay Area and San Diego refresh
+coverage. Additional regions need a stable ID, point and swim locations,
+station mappings, and an optional grid. Regions outside Pacific standard time
+also need time-zone handling for NOAA.
 
 ## Cloudflare
 

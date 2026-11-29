@@ -1,4 +1,4 @@
-import { midnight, shiftDate } from "../../shared/time.ts";
+import { shiftDate, pstHour } from "../../shared/time.ts";
 
 export const HISTORY_DAYS = 3;
 export const FORECAST_DAYS = 10;
@@ -38,24 +38,16 @@ export function positionForForecastDay(day: number, span = 1) {
   return Math.max(MIN_FORECAST_SCROLL, Math.min(MAX_FORECAST_SCROLL + 1 - span, hourlyChartX(day + .5) - span / 2));
 }
 
-const dateFormat = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-  timeZone: "Etc/GMT+8",
-});
-
 export function forecastDateLabel(today: string, offset: number, compact = false) {
   const date = shiftDate(today, offset);
-  if (compact) return offset === 0 ? "Today" : `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
-  const label = dateFormat.format(new Date(midnight(date)));
-  return offset === 0 ? `Today · ${label}` : label;
+  void compact;
+  return `${date.slice(5, 7)}/${date.slice(8, 10)}/${date.slice(2, 4)}`;
 }
 
 export function createForecastTimeline() {
-  let position = 0;
+  let position = hourlyChartX(Number(pstHour().slice(11, 13)) / 24) - .5;
   let span = 1;
-  let settledDay = 0;
+  let settledDay = forecastDayAt(position, span);
   let frame: number | undefined;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<(position: number) => void>();

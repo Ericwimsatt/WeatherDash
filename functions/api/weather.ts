@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   ALL_LOCATIONS,
   coordKey,
+  regionForLocation,
   stationFor,
   tideStation,
 } from "../../src/config.ts";
@@ -12,33 +13,32 @@ import {
   emptyBundle,
   type Source,
   type Row,
+  type Bundle,
   type Table,
 } from "../../shared/model.ts";
-import { upsertStatement } from "../../shared/database.ts";
+import { boundedJson, sameOrigin, weatherJson as json } from "../../shared/request-json.ts";
+import { currentWeather, weatherCoverage, weatherInRange, WEATHER_READ_DAYS } from "../../shared/current-weather.ts";
 import {
-  pst,
   pstDate,
   pstHour,
   validDate,
   midnight,
   shiftDate,
   DAY,
-  HOUR,
 } from "../../shared/time.ts";
 type Env = Partial<CloudflareEnv>;
-const json = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
-const coordinateSchema = z
-  .object({ latitude_e6: z.number().int(), longitude_e6: z.number().int() })
-  .strict();
-const envelopeSchema = z
-  .object({
-    location: coordinateSchema,
-    table: z.enum(tables as [Table, ...Table[]]),
-    rows: z.array(z.unknown()).min(1).max(25),
-    sources: z.array(sourceSchema).max(4),
-  })
-  .strict();
+const coordinateSchema = z.object({
+  latitude_e6: z.number().int(),
+  longitude_e6: z.number().int(),
+}).strict();
+const envelopeSchema = z.object({
+  location: coordinateSchema,
+  sources: z.array(sourceSchema).max(16),
+  hourly_weather: z.array(rowSchemas.hourly_weather).max(550),
+  hourly_tides: z.array(rowSchemas.hourly_tides).max(550),
+  daily_water_temperature: z.array(rowSchemas.daily_water_temperature).max(48),
+  daily_sun_times: z.array(rowSchemas.daily_sun_times).max(24),
+}).strict();
 const known = (lat: number, lon: number) =>
   ALL_LOCATIONS.find((l) => coordKey(l) === `${lat},${lon}`);
 function validGridSource(
@@ -129,109 +129,86 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     !validDate(from) ||
     !validDate(to) ||
     from > to ||
-    Date.parse(midnight(to)) - Date.parse(midnight(from)) > 14 * DAY
+    Date.parse(midnight(to)) - Date.parse(midnight(from)) > (WEATHER_READ_DAYS - 1) * DAY
   )
     return json(
-      { error: "Invalid location or date range (maximum 15 days)" },
+      { error: `Invalid location or date range (maximum ${WEATHER_READ_DAYS} days)` },
       400,
     );
   try {
-    const result = emptyBundle();
-    const queries = tables.map((table) =>
-      env
-        .DB!.prepare(
-          `SELECT * FROM ${table} WHERE latitude_e6=? AND longitude_e6=? AND ${table.startsWith("hourly") ? "hour_pst" : "date_pst"}>=? AND ${table.startsWith("hourly") ? "hour_pst" : "date_pst"}<?`,
-        )
-        .bind(
-          lat,
-          lon,
-          table.startsWith("hourly") ? midnight(from) : from,
-          table.startsWith("hourly")
-            ? midnight(shiftDate(to, 1))
-            : shiftDate(to, 1),
-        ),
-    );
-    const responses = await env.DB.batch(queries);
-    responses.forEach((r, i) => {
-      (result[tables[i]] as unknown[]) = r.results;
-    });
-    const ids = [
-      ...new Set(tables.flatMap((t) => result[t].map((r) => r.source_id))),
-    ];
-    if (ids.length)
-      result.sources = (
-        await env.DB.prepare(
-          `SELECT * FROM data_sources WHERE id IN (${ids.map(() => "?").join(",")})`,
-        )
-          .bind(...ids)
-          .all<Source>()
-      ).results;
-    return json(result);
+    return json(weatherInRange(await readWeather(env.DB, lat, lon, from, to), from, to, Date.now()));
   } catch (error) {
     console.error("Weather DB read failed", error);
     return json({ error: "Weather database temporarily unavailable" }, 503);
   }
 };
+
+async function readWeather(db: D1Database, lat: number, lon: number, from: string, to: string) {
+  const snapshot = await db.prepare(
+    "SELECT payload FROM weather_current WHERE latitude_e6=? AND longitude_e6=?",
+  ).bind(lat, lon).first<string>("payload");
+  if (snapshot) return JSON.parse(snapshot) as Bundle;
+  const result = emptyBundle();
+  const end = shiftDate(to, 1);
+  const queries = tables.map((table) => {
+    const hourly = table.startsWith("hourly");
+    const time = hourly ? "hour_pst" : "date_pst";
+    return db.prepare(
+      `SELECT * FROM ${table} WHERE latitude_e6=? AND longitude_e6=? AND ${time}>=? AND ${time}<?`,
+    ).bind(lat, lon, hourly ? midnight(from) : from, hourly ? midnight(end) : end);
+  });
+  const responses = await db.batch(queries);
+  responses.forEach((r, i) => {
+    (result[tables[i]] as Row[]) = r.results.map((raw) => {
+      const { updated_at_pst, ...row } = raw as Row & { updated_at_pst: string };
+      return row;
+    });
+  });
+  const ids = [
+    ...new Set(tables.flatMap((t) => result[t].map((r) => r.source_id))),
+  ];
+  if (ids.length)
+    result.sources = (
+      await db.prepare(
+        `SELECT * FROM data_sources WHERE id IN (${ids.map(() => "?").join(",")})`,
+      )
+        .bind(...ids)
+        .all<Source>()
+    ).results;
+  return result;
+}
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!env.DB) return json({ error: "Database is not configured" }, 503);
-  const origin = request.headers.get("Origin");
-  if (
-    (origin && origin !== new URL(request.url).origin) ||
-    request.headers.get("Sec-Fetch-Site") === "cross-site"
-  )
-    return json({ error: "Cross-origin writes are not allowed" }, 403);
-  if (!request.headers.get("Content-Type")?.startsWith("application/json"))
-    return json({ error: "Expected application/json" }, 415);
-  // Bound actual streamed bytes, not only the client-supplied Content-Length.
-  const reader = request.body?.getReader();
-  if (!reader) return json({ error: "Missing JSON body" }, 400);
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  while (true) {
-    const next = await reader.read();
-    if (next.done) break;
-    length += next.value.byteLength;
-    if (length > 64 * 1024) {
-      await reader.cancel();
-      return json({ error: "Write batch is too large" }, 413);
-    }
-    chunks.push(next.value);
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  let input: z.infer<typeof envelopeSchema>;
-  let rows: Row[];
-  try {
-    input = envelopeSchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
-    rows = input.rows.map((r) => rowSchemas[input.table].parse(r));
-  } catch {
-    return json({ error: "Invalid weather write batch" }, 400);
-  }
+  if (!sameOrigin(request)) return json({ error: "Cross-origin writes are not allowed" }, 403);
+  const token = request.headers.get("X-Weather-Refresh");
+  if (!token) return json({ error: "Weather refresh claim required" }, 409);
+  const body = await boundedJson(request, 384 * 1024);
+  if (body instanceof Response) return body;
+  const parsed = envelopeSchema.safeParse(body);
+  if (!parsed.success) return json({ error: "Invalid weather data" }, 400);
+  const { location: coordinates, ...fresh } = parsed.data;
   const location = known(
-    input.location.latitude_e6,
-    input.location.longitude_e6,
+    coordinates.latitude_e6,
+    coordinates.longitude_e6,
   );
   if (!location) return json({ error: "Unknown location" }, 400);
-  const sourceMap = new Map(input.sources.map((s) => [s.id, s]));
-  if (sourceMap.size !== input.sources.length)
+  const sourceMap = new Map(fresh.sources.map((s) => [s.id, s]));
+  if (sourceMap.size !== fresh.sources.length)
     return json({ error: "Duplicate source IDs" }, 400);
-  const usedSources = new Set(rows.map((row) => row.source_id));
-  if (input.sources.some((source) => !usedSources.has(source.id)))
+  const usedSources = new Set(tables.flatMap((table) => fresh[table].map((row) => row.source_id)));
+  if (fresh.sources.some((source) => !usedSources.has(source.id)))
     return json({ error: "Unused source records are not accepted" }, 400);
   const now = Date.now();
-  for (const row of rows) {
+  const coverage = weatherCoverage(now);
+  for (const table of tables) for (const row of fresh[table]) {
     const source = sourceMap.get(row.source_id);
-    const time = "hour_pst" in row ? row.hour_pst : midnight(row.date_pst);
+    const date = "hour_pst" in row ? row.hour_pst.slice(0, 10) : row.date_pst;
     if (
-      row.latitude_e6 !== input.location.latitude_e6 ||
-      row.longitude_e6 !== input.location.longitude_e6 ||
+      row.latitude_e6 !== coordinates.latitude_e6 ||
+      row.longitude_e6 !== coordinates.longitude_e6 ||
       !source ||
-      !eligible(source, row, input.table, location) ||
-      Math.abs(Date.parse(time) - now) > 32 * DAY ||
+      !eligible(source, row, table, location) ||
+      date < coverage.from || date > coverage.to ||
       Date.parse(row.source_retrieved_at_pst) > now + 5 * 60_000 ||
       ("source_issued_at_pst" in row &&
         row.source_issued_at_pst &&
@@ -252,7 +229,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     )
       return json({ error: "Observations cannot be in the future" }, 400);
     if (
-      input.table === "hourly_weather" &&
+      table === "hourly_weather" &&
       "rainfall_in" in row &&
       row.rainfall_in != null &&
       row.rainfall_start_pst &&
@@ -263,42 +240,32 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         400,
       );
   }
+  const { latitude_e6: lat, longitude_e6: lon } = coordinates;
+  const region = regionForLocation(location);
   try {
-    const statements = [
-      env.DB.prepare(
-        "INSERT INTO locations(latitude_e6,longitude_e6,name,group_name) VALUES (?,?,?,?) ON CONFLICT(latitude_e6,longitude_e6) DO NOTHING",
-      ).bind(
-        input.location.latitude_e6,
-        input.location.longitude_e6,
-        location.name,
-        location.group || null,
-      ),
-    ];
-    for (const source of input.sources) {
-      statements.push(
-        env.DB.prepare(
-          `INSERT INTO data_sources(id,provider,dataset,station_id,model,source_latitude_e6,source_longitude_e6) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
-        ).bind(
-          source.id,
-          source.provider,
-          source.dataset,
-          source.station_id ?? null,
-          source.model ?? null,
-          source.source_latitude_e6 ?? null,
-          source.source_longitude_e6 ?? null,
-        ),
-      );
-    }
-    for (const row of rows) {
-      const stmt = upsertStatement(input.table, row, pst(now));
-      statements.push(env.DB.prepare(stmt.sql).bind(...stmt.values));
-    }
-    const results = await env.DB.batch(statements);
-    return json({
-      changed: results
-        .slice(1 + input.sources.length)
-        .reduce((sum, r) => sum + (r.meta.changes || 0), 0),
-    });
+    const active = await env.DB.prepare(
+      `SELECT attempted_at FROM weather_refresh
+       WHERE region=? AND token=? AND completed_at IS NULL AND expires_at>?`,
+    ).bind(region, token, now).first<number>("attempted_at");
+    if (active === null) return json({ error: "Weather refresh claim expired" }, 409);
+    const saved = await readWeather(env.DB, lat, lon, coverage.from, coverage.to);
+    const payload = JSON.stringify(currentWeather(saved, fresh, now, coverage));
+    const store = env.DB.prepare(
+      `INSERT INTO weather_current(latitude_e6,longitude_e6,refresh_started_at,payload)
+       SELECT ?,?,attempted_at,? FROM weather_refresh
+       WHERE region=? AND token=? AND completed_at IS NULL AND expires_at>?
+       ON CONFLICT(latitude_e6,longitude_e6) DO UPDATE SET
+       refresh_started_at=excluded.refresh_started_at,payload=excluded.payload
+       WHERE excluded.refresh_started_at > weather_current.refresh_started_at`,
+    ).bind(lat, lon, payload, region, token, Date.now());
+    const cleanup = tables.map((table) => env.DB!.prepare(
+      `DELETE FROM ${table} WHERE latitude_e6=? AND longitude_e6=? AND EXISTS (
+         SELECT 1 FROM weather_current WHERE latitude_e6=? AND longitude_e6=? AND refresh_started_at=?
+       )`,
+    ).bind(lat, lon, lat, lon, active));
+    const [result] = await env.DB.batch([store, ...cleanup]);
+    if (!result.meta.changes) return json({ error: "Weather refresh claim already used or expired" }, 409);
+    return json({ saved: true });
   } catch (error) {
     console.error("Weather DB write failed", error);
     return json({ error: "Weather data could not be saved" }, 503);
