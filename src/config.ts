@@ -1,4 +1,4 @@
-import sfMapLocations from "./assets/maps/sf-locations.json" with { type: "json" };
+import sfMapLocations from "./assets/maps/sf-locations.ts";
 export type Location = {
   id: string;
   name: string;
