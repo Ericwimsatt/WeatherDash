@@ -1,6 +1,6 @@
 import { colorToken, colorWithAlpha } from "./color-tokens.ts";
 import { useEffect, useMemo, useState } from "octane";
-import { RegionalMap } from "./components/RegionalMap.tsx";
+import { MapPage } from "./components/MapPage.tsx";
 import { Chart } from "./components/Chart.tsx";
 import { DateRuler } from "./components/DateRuler.tsx";
 import { timeMarkers, uvCrossingMarkers } from "./data/chart-axis.ts";
@@ -521,6 +521,7 @@ export function App() {
   const [timeline] = useState(createForecastTimeline);
   const [daily, setDaily] = useState(false);
   const [regionId, setRegionId] = useState(window.location.pathname.slice(1));
+  const [mapSearch, setMapSearch] = useState(window.location.search);
   const region = LOCATIONS.find((l) => l.id === regionId) || LOCATIONS[0],
     spot = SWIM_SPOTS[region.id],
     inland = region.id === "encinitas" ? region : INLAND;
@@ -531,7 +532,10 @@ export function App() {
   }), [today]);
   useEffect(() => {
     const timer = setInterval(() => setToday(pstDate()), 60000);
-    const pop = () => setRegionId(window.location.pathname.slice(1));
+    const pop = () => {
+      setRegionId(window.location.pathname.slice(1));
+      setMapSearch(window.location.search);
+    };
     window.addEventListener("popstate", pop);
     return () => {
       clearInterval(timer);
@@ -542,6 +546,7 @@ export function App() {
     document.title = regionId ? `${region.name} — WeatherDash` : "WeatherDash";
   }, [regionId]);
   useEffect(() => {
+    if (!regionId) return;
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) return;
       const dx = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
@@ -554,10 +559,11 @@ export function App() {
     };
     window.addEventListener("wheel", wheel, { passive: false });
     return () => window.removeEventListener("wheel", wheel);
-  }, [timeline]);
+  }, [regionId, timeline]);
   function navigate(id: string) {
     history.pushState(null, "", `/${id}`);
     setRegionId(id);
+    setMapSearch("");
     window.scrollTo({
       top: 0,
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -597,17 +603,21 @@ export function App() {
         )}
       </header>
       <main id="main">
-        <span className="visually-hidden" id="forecast-instructions">
-          Use the left and right arrow keys when a chart is focused to change dates.
-        </span>
-        {!regionId && <RegionalMap today={today} range={range} timeline={timeline} onNavigate={navigate} />}
-        {regionId && <ForecastHeading location={region} today={today} timeline={timeline} daily={daily} onToggle={() => setDaily((value) => !value)} />}
-        {!regionId && <div className="forecast-mode-row"><ForecastModeButton daily={daily} onToggle={() => setDaily((value) => !value)} /></div>}
-        <div className="card-grid">
-          <Daylight location={region} today={today} range={range} timeline={timeline} daily={daily} />
-          <Swim location={spot} inland={inland} today={today} range={range} timeline={timeline} daily={daily} showFixedRuler={Boolean(regionId)} />
-          {regionId && <RegionalTemperatures today={today} range={range} timeline={timeline} onNavigate={navigate} />}
-        </div>
+        {regionId ? <>
+          <span className="visually-hidden" id="forecast-instructions">
+            Use the left and right arrow keys when a chart is focused to change dates.
+          </span>
+          <ForecastHeading location={region} today={today} timeline={timeline} daily={daily} onToggle={() => setDaily((value) => !value)} />
+          <div className="card-grid">
+            <Daylight location={region} today={today} range={range} timeline={timeline} daily={daily} />
+            <Swim location={spot} inland={inland} today={today} range={range} timeline={timeline} daily={daily} showFixedRuler />
+            <RegionalTemperatures today={today} range={range} timeline={timeline} onNavigate={navigate} />
+          </div>
+        </> : <MapPage search={mapSearch} onRegionChange={(id) => {
+          const search = `?region=${id}`;
+          history.pushState(null, "", `/${search}`);
+          setMapSearch(search);
+        }} />}
       </main>
     </>
   );

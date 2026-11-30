@@ -12,7 +12,8 @@
     "db:migrate:remote": "wrangler d1 migrations apply weatherdash --remote",
     "deploy": "npm run build && wrangler pages deploy dist",
     "functions:build": "wrangler pages functions build --outdir .wrangler/functions-build",
-    "cf:types": "wrangler types worker-configuration.d.ts --include-runtime false --env-interface CloudflareEnv"
+    "cf:types": "wrangler types worker-configuration.d.ts --include-runtime false --env-interface CloudflareEnv",
+    "maps:prepare": "bash scripts/prepare-basemaps.sh"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261119.1",
@@ -26,7 +27,9 @@
   "dependencies": {
     "@octanejs/tanstack-query": "0.1.74",
     "chart.js": "4.6.1",
+    "maplibre-gl": "^6.20.0",
     "octane": "0.22.0",
+    "pmtiles": "^4.5.0",
     "zod": "4.6.7"
   },
   "type": "module",

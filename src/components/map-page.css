@@ -1,0 +1,114 @@
+.map-page {
+  --map-ink: #30261f;
+  --map-accent: #07516b;
+  --map-paper: #fff9ed;
+  max-width: 1360px;
+  margin: 0 auto;
+  color: var(--map-ink);
+}
+
+.map-page__heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px var(--content-gutter, 16px) 10px;
+}
+
+.map-page__heading h2 {
+  font-size: 1.5rem;
+  line-height: 1.15;
+}
+
+.map-page__heading span {
+  color: #60513e;
+  font-size: .8125rem;
+}
+
+.map-page__stage {
+  position: relative;
+  height: min(68svh, 760px);
+  min-height: 300px;
+  background: #dceff5;
+  isolation: isolate;
+}
+
+.map-page__canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.map-page__status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: var(--map-paper);
+  color: var(--map-ink);
+  font-size: .875rem;
+  z-index: 1;
+}
+
+.map-page__status button {
+  min-height: 36px;
+  color: var(--map-accent);
+  background: transparent;
+  border: 0;
+  padding: 0 5px;
+  text-decoration: underline;
+}
+
+.map-page__regions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px var(--content-gutter, 16px);
+}
+
+.map-page__regions button {
+  min-height: 44px;
+  padding: 7px clamp(10px, 3vw, 19px);
+  border: 1px solid #a99579;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 650;
+  color: var(--map-accent);
+  background: var(--map-paper);
+  cursor: pointer;
+}
+
+.map-page__regions button:hover {
+  background: #f3e8d5;
+}
+
+.map-page__regions button[aria-pressed="true"] {
+  background: var(--map-accent);
+  border-color: var(--map-accent);
+  color: #fff9ed;
+}
+
+.map-page button:focus-visible,
+.map-page__canvas :focus-visible {
+  outline: 3px solid var(--map-accent);
+  outline-offset: 2px;
+}
+
+.map-page .maplibregl-ctrl-group {
+  background: var(--map-paper);
+  box-shadow: 0 1px 6px #30261f30;
+}
+
+.map-page .maplibregl-ctrl-group button {
+  width: 40px;
+  height: 40px;
+}
+
+@media (max-width: 520px) {
+  .map-page__stage { height: 64svh; }
+  .map-page__heading h2 { font-size: 1.25rem; }
+  .map-page__regions button { flex: 1 0 auto; }
+}
