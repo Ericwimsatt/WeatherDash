@@ -64,8 +64,8 @@ test("rain outlook uses the revised low-risk bands rather than the runoff limits
   assert.match(safeEstimate(site,outlookNow,{},[site,{...neighbor,area:"South"}]),/risk forecast to be low by/);
 });
 
-test("dry forecasts cannot clear spills, bacteria, or missing County evidence", () => {
-  for (const field of ["runoff","bacteria","evidence","county"]) {
+test("dry forecasts cannot clear spills, bacteria, or County restrictions", () => {
+  for (const field of ["runoff","bacteria","county","nearbyCounty"]) {
     const site = {...outlookSite(),rating:{score:6,signals:[{field,score:6}]}};
     assert.equal(safeEstimate(site,outlookNow,{}),null);
   }

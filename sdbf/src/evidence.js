@@ -91,8 +91,7 @@ const FACTOR_WHY = {
   runoff: "A spill or sewage overflow can put pathogens directly into the water. Avoid contact until conditions are confirmed safe.",
   countywide: "Rain across the region can wash pollutants from streets into beaches and bays, raising risk across the coast.",
   regionalRain: "Inland rain can cause runoff that takes longer to reach the coast. Runoff can carry nutrients that encourage algal blooms, and currents can bring runoff from north or south of this beach, affecting its water quality. Regional rain averages the inland 96-hour estimate and the highest coastal 72-hour total in this region.",
-  unverified: "Current conditions could not be confirmed. They may have changed since the last available update.",
-  clear: "No current risk factors are showing. Bacteria samples are snapshots, and conditions can change quickly.",
+  clear: "Bacteria samples are snapshots, and conditions can change quickly.",
 };
 
 export const regionalRainWhy = FACTOR_WHY.regionalRain;
@@ -103,7 +102,7 @@ function reasonWhy(signal) {
     case "runoff": return FACTOR_WHY.runoff;
     case "bacteria": return FACTOR_WHY.bacteria;
     case "regional": return signal.reason === "Countywide rain advisory" ? FACTOR_WHY.countywide : FACTOR_WHY.regionalRain;
-    case "evidence": return signal.reason === "No current risk indicators" ? FACTOR_WHY.clear : FACTOR_WHY.unverified;
+    case "evidence": return FACTOR_WHY.clear;
     default: return undefined;
   }
 }
@@ -114,8 +113,6 @@ export function scoreFactors(site, now) {
     if (signal.field === "nearbyCounty") return [{ score:signal.score, text:signal.reason,
       why:`${signal.sourceName} is ${signal.miles.toFixed(1)} miles away and has a County ${signal.status}. A nearby notice raises concern here, but is not a County advisory for this beach.`,
       href:"https://cosdapps.sandiegocounty.gov/sdbeachinfo/" }];
-    if (signal.field === "evidence" && rating.gaps.length)
-      return rating.gaps.map(text => ({ score:signal.score, text, why:FACTOR_WHY.unverified }));
     if (signal.field === "bacteria" && signal.historical) {
       const ageText = signal.collectedAt ? age(signal.collectedAt,now) : "date unknown";
       return [{ score:signal.score, text:`Past bacteria exceedance · ${ageText}`, why:bacteriaExplanation(site.sample,now) }];
@@ -144,15 +141,13 @@ export function scoreFactors(site, now) {
 
 export function mapCauses(site, now) {
   const factors = scoreFactors(site,now).flatMap(factor => {
+    if (factor.field === "evidence") return [];
     if (factor.field === "runoff") return factor;
     if (/local rain/i.test(factor.text)) return { ...factor, warning:undefined };
     if (/regional rain/i.test(factor.text)) return { ...factor, warning:undefined };
     if (/bacteria/i.test(factor.text) && factor.score < 7) return { ...factor, warning:undefined };
     if (/bacteria/i.test(factor.text)) return { ...factor, text:"Elevated bacteria can make swimming unsafe.", warning:undefined };
-    if (/posting|advisory|closure|warning/i.test(factor.text)) return { ...factor, warning:undefined };
-    if (/regional rain|rain advisory/i.test(factor.text)) return { ...factor, text:"Widespread rain can carry pollutants into coastal water.", warning:undefined, why:"Rain across the region can wash pollutants into beaches and bays." };
-    if (/no current risk/i.test(factor.text)) return [];
-    return { ...factor, text:"Current water conditions could not be confirmed.", warning:undefined, why:"Conditions may have changed since the last available evidence." };
+    return factor;
   });
   return factors.filter((factor,index) => factors.findIndex(other => other.text === factor.text) === index);
 }

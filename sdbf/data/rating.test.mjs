@@ -67,16 +67,21 @@ test("nearby advisory labels and explanations name the source beach", async () =
   }
 });
 
-test("lowest score requires current County evidence without active risk indicators", () => {
+test("no known hazards scores 1 even when County, rain, or lab data are unavailable", () => {
   assert.equal(score({}),1);
   assert.equal(score({rain:{complete:false},coastal:{complete:true,total:0,verifiedAt:before(1)}}),1);
   assert.equal(score({sample:{...low,collectedAt:before(72)}}),1);
   assert.equal(score({sample:null,rain:null,inlandRain:null}),1);
+  assert.equal(score({posting:null,regionalRain:null,sample:null,rain:null,inlandRain:null}),1);
+  assert.equal(score({posting:{status:"open",verifiedAt:before(24)},
+    regionalRain:{advisory:"clear",verifiedAt:before(24)},
+    rain:{lowerBound:.5,verifiedAt:before(24)},inlandRain:{total:4,verifiedAt:before(24)}}),1);
 });
 
 test("County and confirmed runoff hazards impose a floor even with low bacteria", () => {
   assert.equal(score({posting:{status:"closure",verifiedAt:before(48)}}),10);
   assert.equal(score({posting:{status:"advisory",verifiedAt:before(1)}}),7);
+  assert.equal(score({regionalRain:{advisory:"active",verifiedAt:before(24)},rain:null,inlandRain:null}),7);
   assert.equal(score({runoff:{hazard:"Verified spill"}}),10);
 });
 
@@ -170,10 +175,8 @@ test("available rainfall amounts set the score", () => {
   const inland = {...base.inlandRain,complete:false,total:.04};
   const lowRain = assess({...base,rain:local,inlandRain:inland},now);
   assert.equal(lowRain.score,1);
-  assert.deepEqual(lowRain.gaps,[]);
   assert.equal(score({rain:{...local,lowerBound:.22},inlandRain:inland}),4);
   assert.equal(score({rain:local,inlandRain:{...inland,total:2.60}}),6);
-  assert.equal(score({rain:null,inlandRain:null,posting:null}),5);
 });
 
 

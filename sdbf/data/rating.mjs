@@ -121,7 +121,6 @@ export function assess(site, now=Date.now()) {
   const { posting, sample, runoff, regionalRain } = site;
   const evidence = sampleEvidence(sample);
   const signals = [];
-  const gaps = [];
   const notes = [];
   const add = (score, reason, field, details) => signals.push({score,reason,field,...details});
   if (regionalRain?.advisory === "active") add(countyHold.score,countyHold.reason,"regional");
@@ -131,12 +130,9 @@ export function assess(site, now=Date.now()) {
   const countyFresh = fresh(posting?.verifiedAt,now,12);
   if (official) countySignals.push({penalty:official,reason:`${countyFresh ? "County" : "Last County posting:"} ${posting.status}`,field:"county"});
   else if (posting?.status === "rain advisory") add(7,`${countyFresh ? "County" : "Last County posting:"} rain advisory`,"county");
-  else if (posting?.status !== "open" || !countyFresh) gaps.push("Current County status unverified");
   if (site.nearbyAdvisory) {
     countySignals.push({...site.nearbyAdvisory,field:"nearbyCounty"});
   }
-  if (regionalRain?.advisory !== "active" && (regionalRain?.advisory !== "clear" || !fresh(regionalRain?.verifiedAt,now,3)))
-    gaps.push("Countywide rain status unverified");
 
   if (runoff?.hazard) add(10,runoff.hazard,"runoff");
 
@@ -186,8 +182,7 @@ export function assess(site, now=Date.now()) {
     notes.push("No comparable bacteria result is available.");
   }
 
-  if (gaps.length) add(gaps.length > 1 ? 6 : 5,gaps[0],"evidence");
-  if (!signals.length) add(1,"No current risk indicators","evidence");
+  if (!signals.length) add(1,"No known risk indicators","evidence");
   signals.sort((a,b) => b.score-a.score);
   const {score:baseScore,reason} = signals[0];
   const baseSignals = [...signals];
@@ -211,7 +206,7 @@ export function assess(site, now=Date.now()) {
     const without = Math.min(10,withoutBase + withoutCounty);
     signal.contribution = Math.max(0,score-without);
   }
-  return { score, reason:finalReason, label:scoreLabel(score), color:scoreColors[score-1], signals, gaps, notes };
+  return { score, reason:finalReason, label:scoreLabel(score), color:scoreColors[score-1], signals, notes };
 }
 
 export function assessCoast(sites, { regionalRain } = {}, now=Date.now()) {

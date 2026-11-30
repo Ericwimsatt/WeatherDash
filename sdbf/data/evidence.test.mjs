@@ -91,9 +91,11 @@ test("bacteria explainers use method-specific thresholds and preserve reported b
   assert.match(bacteriaExplanation(null,now),/Bacteria reading unavailable/);
 });
 
-test("duplicate uncertainty messages collapse without hiding a known spill", () => {
-  const site = assessed({posting:{status:"unknown"}, runoff:{hazard:"Verified spill"}}, {advisory:"unknown"});
-  const factors = mapCauses(site, now);
-  assert.equal(factors.filter(factor => factor.text === "Current water conditions could not be confirmed.").length, 1);
-  assert.ok(factors.some(factor => factor.text === "Verified spill"));
+test("unknown County and rain status leave the map clear of warnings unless a hazard is known", () => {
+  const missing = {posting:{status:"unknown"}, coastal:null, inlandRain:null};
+  const site = assessed(missing, {advisory:"unknown"});
+  assert.equal(site.rating.score, 1);
+  assert.deepEqual(mapCauses(site, now), []);
+  const spill = assessed({...missing, runoff:{hazard:"Verified spill"}}, {advisory:"unknown"});
+  assert.deepEqual(mapCauses(spill, now).map(factor => factor.text), ["Verified spill"]);
 });
