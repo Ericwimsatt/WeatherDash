@@ -14,10 +14,10 @@ export function mapRegion(search: string) {
 const water = "#dceff5";
 const polygonOnly: FilterSpecification = ["==", ["geometry-type"], "Polygon"];
 const land = "#f0ede1";
-const reliefBounds = {
-  tahoe: [-120.42, 38.75, -119.75, 39.36],
-  "san-diego": [-117.55, 32.58, -116.89, 33.19],
-};
+const majorRoads: FilterSpecification = ["all",
+  ["in", ["get", "kind_detail"], ["literal", ["motorway", "trunk", "primary"]]],
+  ["<=", ["coalesce", ["get", "min_zoom"], 8], 8],
+];
 
 const attribution = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
@@ -27,28 +27,37 @@ export function basemapStyle(origin: string): StyleSpecification {
   const archive = (id: string) => `pmtiles://${new URL(`${id}.pmtiles`, root)}`;
   const sources: Record<string, SourceSpecification> = {
     world: { type: "vector", url: archive("world"), attribution },
+    "world-terrain": {
+      type: "raster", url: archive("world-terrain"), tileSize: 256,
+      attribution: '<a href="https://www.naturalearthdata.com/downloads/50m-raster-data/50m-shaded-relief/">Natural Earth relief</a>',
+    },
   };
   const layers: LayerSpecification[] = [
     { id: "sea", type: "background", paint: { "background-color": water } },
     { id: "world-land", type: "fill", source: "world", "source-layer": "earth", paint: { "fill-color": land } },
-    { id: "world-water", type: "fill", source: "world", "source-layer": "water", filter: polygonOnly, paint: { "fill-color": water } },
   ];
-
   for (const { id, detail } of mapRegions) {
     sources[id] = { type: "vector", url: archive(id), bounds: detail, attribution };
+    // Keep the same road network as the regional view when zooming in.
+    sources[`${id}-roads`] = { type: "vector", url: archive(id), bounds: detail, maxzoom: 10 };
     layers.push({ id: `${id}-land`, type: "fill", source: id, "source-layer": "earth", paint: { "fill-color": land } });
-    if (id !== "san-francisco") {
-      const relief = `${id}-relief`;
-      const [west, south, east, north] = reliefBounds[id as keyof typeof reliefBounds];
-      sources[relief] = {
-        type: "image", url: new URL(`${relief}.webp`, root).href,
-        coordinates: [[west, north], [east, north], [east, south], [west, south]],
-      };
-      layers.push({
-        id: relief, type: "raster", source: relief, minzoom: 7,
-        paint: { "raster-fade-duration": 0, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 9, 1] },
-      });
-    }
+  }
+  layers.push(
+    { id: "world-terrain", type: "raster", source: "world-terrain",
+      paint: { "raster-fade-duration": 0, "raster-opacity": .82 } },
+    { id: "world-water", type: "fill", source: "world", "source-layer": "water", filter: polygonOnly, paint: { "fill-color": water } },
+  );
+
+  for (const { id, detail: [west, south, east, north] } of mapRegions) {
+    const relief = `${id}-terrain`;
+    sources[relief] = {
+      type: "image", url: new URL(`${relief}.webp`, root).href,
+      coordinates: [[west, north], [east, north], [east, south], [west, south]],
+    };
+    layers.push({
+      id: relief, type: "raster", source: relief, minzoom: 7,
+      paint: { "raster-fade-duration": 0, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 9, 1] },
+    });
     layers.push(
       { id: `${id}-parks`, type: "fill", source: id, "source-layer": "landuse",
         filter: ["in", ["get", "kind"], ["literal", ["park", "national_park", "nature_reserve", "protected_area", "wood", "forest", "recreation_ground"]]],
@@ -58,13 +67,15 @@ export function basemapStyle(origin: string): StyleSpecification {
         filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#a8ccd7", "line-width": 1 } },
       { id: `${id}-beach`, type: "fill", source: id, "source-layer": "landuse",
         filter: ["==", ["get", "kind"], "beach"], paint: { "fill-color": "#e5cd9e" } },
-      { id: `${id}-local-road`, type: "line", source: id, "source-layer": "roads", minzoom: 11,
-        filter: ["==", ["get", "kind"], "minor_road"],
-        paint: { "line-color": "#fffaf0", "line-width": ["interpolate", ["linear"], ["zoom"], 11, .45, 15, 1.6] } },
-      { id: `${id}-main-road`, type: "line", source: id, "source-layer": "roads",
-        filter: ["in", ["get", "kind"], ["literal", ["highway", "major_road", "medium_road"]]],
+      { id: `${id}-main-road`, type: "line", source: `${id}-roads`, "source-layer": "roads",
+        filter: majorRoads,
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#c3af8d", "line-width": ["interpolate", ["linear"], ["zoom"], 7, .3, 12, 1.15, 15, 2.4] } },
+        paint: {
+          "line-color": ["case", ["==", ["get", "kind_detail"], "primary"], "#fffaf0", "#efe2c7"],
+          "line-width": ["interpolate", ["linear"], ["zoom"],
+            7, .6, 11, ["case", ["==", ["get", "kind_detail"], "primary"], 1.65, 2.6]],
+          "line-opacity": .9,
+        } },
     );
   }
 

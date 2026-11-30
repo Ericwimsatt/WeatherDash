@@ -31,9 +31,12 @@ npm run functions:build
 The homepage is a pannable MapLibre basemap. The three buttons under the map
 frame San Francisco, the full Lake Tahoe basin, and San Diego. The map uses an
 OpenStreetMap-based Protomaps overview through zoom 6 and regional extracts
-through zoom 13. San Francisco uses the original city artwork. Tahoe and San
-Diego use shaded relief generated from USGS 3DEP. Existing forecast detail
-URLs keep using the D1-backed weather pipeline.
+through zoom 13. Natural Earth supplies broad shaded relief worldwide.
+USGS 3DEP supplies finer relief throughout each of the three regional
+extracts, including the land around San Francisco's original city artwork.
+The road layer uses only motorways, trunk roads, and primary roads in the
+city map's cream and white palette, with road tiles capped at zoom 10.
+Existing forecast detail URLs keep using the D1-backed weather pipeline.
 
 For local development, install the [PMTiles CLI](https://docs.protomaps.com/pmtiles/cli)
 and Python with NumPy and Pillow, then run `npm run maps:prepare` before
@@ -42,20 +45,26 @@ and Python with NumPy and Pillow, then run `npm run maps:prepare` before
 served by Vite in development. `PMTILES_BIN` and `PROTOMAPS_ARCHIVE` can
 override the local extractor and source archive.
 
-For Pages, serve the generated files from an R2 custom domain and set
+For Pages, serve the generated `*.pmtiles` and `*-terrain.webp` files
+from an R2 custom domain and set
 `VITE_MAP_DATA_URL` to the URL of that archive directory before building.
 Allow the Pages origin to issue range GETs and expose `ETag` and
 `Content-Range` in the bucket's CORS settings. The PMTiles files stay
 outside the Pages build. [Protomaps hosting setup](https://docs.protomaps.com/pmtiles/cloud-storage)
 
-The first map-only build uses 91.9 MB of tile archives and relief images.
-On desktop Chrome (1320 × 900, software WebGL), the JavaScript heap after
-garbage collection was 8.0 MiB on the initial SF view, 8.9 MiB in Tahoe,
-9.3 MiB in San Diego, and 9.5 MiB back in SF. Chrome renderer process RSS
-was 225 MiB on a blank tab and 367–414 MiB during the regional views.
-RSS includes Chrome and graphics allocations. The complete desktop and
-mobile smoke test requested 5.6 MB of PMTiles ranges and made zero weather
-requests.
+The published tiles and relief images would occupy 93.2 MB in R2, about
+0.93% of the 10 GB-month Standard free storage allowance. This map is
+rendered in the browser. Tiles served from R2 use storage and GET
+operations, with no map requests routed through Pages Functions or D1.
+Cloudflare account-wide usage is separate from these asset measurements.
+
+The original three-region smoke test measured 8.0–9.5 MiB of JavaScript
+heap and 367–414 MiB of Chrome renderer RSS. The revised test included a
+deep zoom in San Diego before returning to SF. It measured 8.3–11.4 MiB of
+heap after garbage collection and 384–474 MiB of renderer RSS. Both used
+desktop Chrome at 1320 × 900 with software WebGL. The revised desktop and
+mobile run requested 11.1 MB in 222 PMTiles byte ranges and made zero
+weather requests. These readings describe a local browser session.
 
 When forecasts return to the homepage, read the shared D1 cache first.
 A stale or missing snapshot becomes eligible for one shared refresh
