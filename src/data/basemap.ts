@@ -1,4 +1,4 @@
-import type { FilterSpecification, LayerSpecification, SourceSpecification, StyleSpecification } from "maplibre-gl";
+import type { ExpressionSpecification, FilterSpecification, LayerSpecification, SourceSpecification, StyleSpecification } from "maplibre-gl";
 
 export const mapRegions = [
   { id: "san-francisco", name: "San Francisco", bounds: [-122.544, 37.696, -122.346, 37.833], detail: [-123.08, 36.96, -121.66, 38.32] },
@@ -14,10 +14,12 @@ export function mapRegion(search: string) {
 const water = "#dceff5";
 const polygonOnly: FilterSpecification = ["==", ["geometry-type"], "Polygon"];
 const land = "#f0ede1";
-const majorRoads: FilterSpecification = ["all",
+const majorRoads: ExpressionSpecification = ["all",
   ["in", ["get", "kind_detail"], ["literal", ["motorway", "trunk", "primary"]]],
   ["<=", ["coalesce", ["get", "min_zoom"], 8], 8],
 ];
+const interstate: ExpressionSpecification = ["==", ["get", "network"], "US:I"];
+const lineJoins = { "line-cap": "round", "line-join": "round" } as const;
 
 const attribution = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
@@ -68,13 +70,27 @@ export function basemapStyle(origin: string): StyleSpecification {
       { id: `${id}-beach`, type: "fill", source: id, "source-layer": "landuse",
         filter: ["==", ["get", "kind"], "beach"], paint: { "fill-color": "#e5cd9e" } },
       { id: `${id}-main-road`, type: "line", source: `${id}-roads`, "source-layer": "roads",
-        filter: majorRoads,
-        layout: { "line-cap": "round", "line-join": "round" },
+        filter: ["all", majorRoads, ["!", interstate]],
+        layout: lineJoins,
         paint: {
-          "line-color": ["case", ["==", ["get", "kind_detail"], "primary"], "#fffaf0", "#efe2c7"],
-          "line-width": ["interpolate", ["linear"], ["zoom"],
-            7, .6, 11, ["case", ["==", ["get", "kind_detail"], "primary"], 1.65, 2.6]],
-          "line-opacity": .9,
+          "line-color": "#c6b08a",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 7, .35, 11, 1.1],
+          "line-opacity": .78,
+        } },
+      { id: `${id}-interstate-outline`, type: "line", source: `${id}-roads`, "source-layer": "roads",
+        filter: ["all", majorRoads, interstate],
+        layout: lineJoins,
+        paint: {
+          "line-color": "#b9a584",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.8, 11, 4.9],
+          "line-opacity": .85,
+        } },
+      { id: `${id}-interstate`, type: "line", source: `${id}-roads`, "source-layer": "roads",
+        filter: ["all", majorRoads, interstate],
+        layout: lineJoins,
+        paint: {
+          "line-color": "#fffdf6",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.05, 11, 3.5],
         } },
     );
   }

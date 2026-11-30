@@ -3,33 +3,15 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { SF_MAP_BOUNDS } from "../config.ts";
 import { basemapStyle, mapRegion, mapRegions } from "../data/basemap.ts";
-import sfArtwork from "../assets/maps/san-francisco.svg?raw";
+import sfBridges from "../assets/maps/sf-bridges.svg";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./map-page.css";
 
 const { west, north, east, south } = SF_MAP_BOUNDS;
-const artworkCoordinates: [[number, number], [number, number], [number, number], [number, number]] = [[west, north], [east, north], [east, south], [west, south]];
-
-function loadIllustration() {
-  const svg = new DOMParser().parseFromString(sfArtwork, "image/svg+xml");
-  const root = svg.documentElement;
-  root.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  root.setAttribute("width", "1000");
-  root.setAttribute("height", "875");
-  root.querySelector(":scope > rect")?.remove();
-  root.querySelector(".regional-map__field")?.remove();
-  const paint = svg.createElementNS("http://www.w3.org/2000/svg", "style");
-  paint.textContent = `
-    .road-lines { fill:none;stroke:#fffaf0;stroke-width:3;stroke-linejoin:round;opacity:.9 }
-    .road-lines .highway { stroke:#efe2c7;stroke-width:5 }
-    .bridge-road { stroke:#f5ead4;stroke-width:8 }
-    .bridge-deck { stroke:#94836b;stroke-width:2 }
-    .bridge-structure { fill:none;stroke:#9c4a35;stroke-width:2.5 }
-    .bay-bridge .bridge-structure { stroke:#637c7d }
-  `;
-  root.appendChild(paint);
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(root))}`;
-}
+// The bridge illustration uses the top 260 rows of the original 875-row map.
+const bridgeSouth = north - (north - south) * 260 / 875;
+const bridgeCoordinates: [[number, number], [number, number], [number, number], [number, number]] =
+  [[west, north], [east, north], [east, bridgeSouth], [west, bridgeSouth]];
 
 export function MapPage({ search, onRegionChange }: {
   search: string;
@@ -95,28 +77,21 @@ export function MapPage({ search, onRegionChange }: {
       view.on("style.load", () => {
         illustration = new Image();
         illustration.onload = () => {
-          if (disposed) return;
+          if (disposed || !illustration) return;
           const canvas = document.createElement("canvas");
-          canvas.width = 1000;
-          canvas.height = 875;
+          canvas.width = illustration.naturalWidth;
+          canvas.height = illustration.naturalHeight;
           const context = canvas.getContext("2d");
-          if (!context || !illustration) return;
+          if (!context) return;
           context.drawImage(illustration, 0, 0);
-          // Blend the original city crop into the basemap at its southern edge.
-          context.globalCompositeOperation = "destination-in";
-          const edge = context.createLinearGradient(0, 828, 0, canvas.height);
-          edge.addColorStop(0, "#fff");
-          edge.addColorStop(1, "#fff0");
-          context.fillStyle = edge;
-          context.fillRect(0, 0, canvas.width, canvas.height);
           illustration = undefined;
-          view.addSource("sf-illustration", { type: "canvas", canvas, coordinates: artworkCoordinates, animate: false });
+          view.addSource("sf-bridges", { type: "canvas", canvas, coordinates: bridgeCoordinates, animate: false });
           view.addLayer({
-            id: "sf-illustration", type: "raster", source: "sf-illustration", minzoom: 10,
+            id: "sf-bridges", type: "raster", source: "sf-bridges", minzoom: 10,
             paint: { "raster-fade-duration": 0, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0, 11, 1] },
           }, "world-places");
         };
-        illustration.src = loadIllustration();
+        illustration.src = sfBridges;
       });
     }).catch(() => { if (!disposed) reportFailure(); });
 

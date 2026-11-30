@@ -32,10 +32,11 @@ The homepage is a pannable MapLibre basemap. The three buttons under the map
 frame San Francisco, the full Lake Tahoe basin, and San Diego. The map uses an
 OpenStreetMap-based Protomaps overview through zoom 6 and regional extracts
 through zoom 13. Natural Earth supplies broad shaded relief worldwide.
-USGS 3DEP supplies finer relief throughout each of the three regional
-extracts, including the land around San Francisco's original city artwork.
-The road layer uses only motorways, trunk roads, and primary roads in the
-city map's cream and white palette, with road tiles capped at zoom 10.
+All three regions use USGS 3DEP relief and OpenStreetMap park shapes.
+San Francisco also shows the original Golden Gate and Bay Bridge
+illustrations. The road layer uses only motorways, trunk roads, and primary
+roads, with road tiles capped at zoom 10. Interstates get a wider white
+stroke with a tan outline. Other major roads use a thin tan stroke.
 Existing forecast detail URLs keep using the D1-backed weather pipeline.
 
 For local development, install the [PMTiles CLI](https://docs.protomaps.com/pmtiles/cli)
