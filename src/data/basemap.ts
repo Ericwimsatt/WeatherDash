@@ -1,10 +1,14 @@
-import type { ExpressionSpecification, FilterSpecification, LayerSpecification, SourceSpecification, StyleSpecification } from "maplibre-gl";
+import type { ExpressionSpecification, FillLayerSpecification, FilterSpecification, ImageSourceSpecification, LayerSpecification, RasterLayerSpecification, SourceSpecification, StyleSpecification } from "maplibre-gl";
+import sfTerrain from "../assets/maps/sf-terrain.geojson?url";
+import content from "./basemap-content.json";
+import sfTerrainRecipe from "./sf-terrain.json";
 
 export const mapRegions = [
   { id: "san-francisco", name: "San Francisco", bounds: [-122.544, 37.696, -122.346, 37.833], detail: [-123.08, 36.96, -121.66, 38.32] },
   { id: "tahoe", name: "Lake Tahoe", bounds: [-120.29, 38.82, -119.86, 39.28], detail: [-120.52, 38.58, -119.67, 39.50] },
   { id: "san-diego", name: "San Diego", bounds: [-117.37, 32.65, -117.08, 33.09], detail: [-117.77, 32.48, -116.70, 33.38] },
 ] satisfies { id: string; name: string; bounds: [number, number, number, number]; detail: [number, number, number, number] }[];
+export const leanBasemapRegion = "san-francisco";
 
 export function mapRegion(search: string) {
   const id = new URLSearchParams(search).get("region");
@@ -15,18 +19,62 @@ const water = "#dceff5";
 const polygonOnly: FilterSpecification = ["==", ["geometry-type"], "Polygon"];
 const land = "#f0ede1";
 const majorRoads: ExpressionSpecification = ["all",
-  ["in", ["get", "kind_detail"], ["literal", ["motorway", "trunk", "primary"]]],
-  ["<=", ["coalesce", ["get", "min_zoom"], 8], 8],
+  ["in", ["get", "kind_detail"], ["literal", content.roads]],
+  ["<=", ["coalesce", ["get", "min_zoom"], content.roadMinZoomLimit], content.roadMinZoomLimit],
 ];
 const interstate: ExpressionSpecification = ["==", ["get", "network"], "US:I"];
 const lineJoins = { "line-cap": "round", "line-join": "round" } as const;
 
 const attribution = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
-export function basemapStyle(origin: string): StyleSpecification {
+function mapDataRoot(origin: string) {
   const root = new URL(import.meta.env.VITE_MAP_DATA_URL || "/map-data/", origin);
   if (!root.pathname.endsWith("/")) root.pathname += "/";
-  const archive = (id: string) => `pmtiles://${new URL(`${id}.pmtiles`, root)}`;
+  return root;
+}
+
+export function mapArchiveUrl(origin: string, id: string) {
+  const filename = id === leanBasemapRegion ? "san-francisco-lean-v1" : id;
+  return new URL(`${filename}.pmtiles`, mapDataRoot(origin)).href;
+}
+
+export function regionalTerrain(origin: string) {
+  const root = mapDataRoot(origin);
+  return mapRegions.map(({ id, detail }) => {
+    const terrainId = `${id}-terrain`;
+    const minZoom = 7;
+    const opacity: ExpressionSpecification = ["interpolate", ["linear"], ["zoom"], 7, 0, 9, 1];
+    if (id === "san-francisco") {
+      const [west, south, east, north] = sfTerrainRecipe.bounds;
+      const source: SourceSpecification = { type: "geojson", data: sfTerrain, maxzoom: 14 };
+      const layer: FillLayerSpecification = {
+        id: terrainId, type: "fill", source: terrainId, minzoom: minZoom,
+        layout: { "fill-sort-key": ["get", "park"] },
+        paint: {
+          "fill-color": ["to-color", ["match", ["get", "park"], 1,
+            ["at", ["get", "tier"], ["literal", sfTerrainRecipe.park]],
+            ["at", ["get", "tier"], ["literal", sfTerrainRecipe.land]]]],
+          "fill-opacity": opacity,
+        },
+      };
+      return { bounds: { west, south, east, north }, source, layer, before: `${id}-water`, minZoom };
+    }
+    const [west, south, east, north] = detail;
+    const source: ImageSourceSpecification = {
+      type: "image",
+      url: new URL(`${terrainId}.webp`, root).href,
+      coordinates: [[west, north], [east, north], [east, south], [west, south]],
+    };
+    const layer: RasterLayerSpecification = {
+      id: terrainId, type: "raster", source: terrainId, minzoom: minZoom,
+      paint: { "raster-fade-duration": 0, "raster-opacity": opacity },
+    };
+    return { bounds: { west, south, east, north }, source, layer, before: `${id}-parks`, minZoom };
+  });
+}
+
+export function basemapStyle(origin: string): StyleSpecification {
+  const archive = (id: string) => `pmtiles://${mapArchiveUrl(origin, id)}`;
   const sources: Record<string, SourceSpecification> = {
     world: { type: "vector", url: archive("world"), attribution },
     "world-terrain": {
@@ -40,8 +88,9 @@ export function basemapStyle(origin: string): StyleSpecification {
   ];
   for (const { id, detail } of mapRegions) {
     sources[id] = { type: "vector", url: archive(id), bounds: detail, attribution };
-    // Keep the same road network as the regional view when zooming in.
-    sources[`${id}-roads`] = { type: "vector", url: archive(id), bounds: detail, maxzoom: 10 };
+    if (id !== leanBasemapRegion) {
+      sources[`${id}-roads`] = { type: "vector", url: archive(id), bounds: detail, maxzoom: 10 };
+    }
     layers.push({ id: `${id}-land`, type: "fill", source: id, "source-layer": "earth", paint: { "fill-color": land } });
   }
   layers.push(
@@ -50,26 +99,18 @@ export function basemapStyle(origin: string): StyleSpecification {
     { id: "world-water", type: "fill", source: "world", "source-layer": "water", filter: polygonOnly, paint: { "fill-color": water } },
   );
 
-  for (const { id, detail: [west, south, east, north] } of mapRegions) {
-    const relief = `${id}-terrain`;
-    sources[relief] = {
-      type: "image", url: new URL(`${relief}.webp`, root).href,
-      coordinates: [[west, north], [east, north], [east, south], [west, south]],
-    };
-    layers.push({
-      id: relief, type: "raster", source: relief, minzoom: 7,
-      paint: { "raster-fade-duration": 0, "raster-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 9, 1] },
-    });
+  for (const { id } of mapRegions) {
+    const roadSource = id === leanBasemapRegion ? id : `${id}-roads`;
     layers.push(
       { id: `${id}-parks`, type: "fill", source: id, "source-layer": "landuse",
-        filter: ["in", ["get", "kind"], ["literal", ["park", "national_park", "nature_reserve", "protected_area", "wood", "forest", "recreation_ground"]]],
+        filter: ["in", ["get", "kind"], ["literal", sfTerrainRecipe.parkKinds]],
         paint: { "fill-color": "#cdd9ba", "fill-opacity": .56 } },
       { id: `${id}-water`, type: "fill", source: id, "source-layer": "water", filter: polygonOnly, paint: { "fill-color": water } },
       { id: `${id}-river`, type: "line", source: id, "source-layer": "water",
         filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#a8ccd7", "line-width": 1 } },
       { id: `${id}-beach`, type: "fill", source: id, "source-layer": "landuse",
         filter: ["==", ["get", "kind"], "beach"], paint: { "fill-color": "#e5cd9e" } },
-      { id: `${id}-main-road`, type: "line", source: `${id}-roads`, "source-layer": "roads",
+      { id: `${id}-main-road`, type: "line", source: roadSource, "source-layer": "roads",
         filter: ["all", majorRoads, ["!", interstate]],
         layout: lineJoins,
         paint: {
@@ -77,7 +118,7 @@ export function basemapStyle(origin: string): StyleSpecification {
           "line-width": ["interpolate", ["linear"], ["zoom"], 7, .35, 11, 1.1],
           "line-opacity": .78,
         } },
-      { id: `${id}-interstate-outline`, type: "line", source: `${id}-roads`, "source-layer": "roads",
+      { id: `${id}-interstate-outline`, type: "line", source: roadSource, "source-layer": "roads",
         filter: ["all", majorRoads, interstate],
         layout: lineJoins,
         paint: {
@@ -85,7 +126,7 @@ export function basemapStyle(origin: string): StyleSpecification {
           "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.8, 11, 4.9],
           "line-opacity": .85,
         } },
-      { id: `${id}-interstate`, type: "line", source: `${id}-roads`, "source-layer": "roads",
+      { id: `${id}-interstate`, type: "line", source: roadSource, "source-layer": "roads",
         filter: ["all", majorRoads, interstate],
         layout: lineJoins,
         paint: {
@@ -101,7 +142,7 @@ export function basemapStyle(origin: string): StyleSpecification {
       id: `${id}-places`, type: "symbol", source: id, "source-layer": "places",
       ...(overview ? { maxzoom: 7 } : { minzoom: 7 }),
       filter: ["in", ["get", "kind_detail"], ["literal", overview
-        ? ["country", "state", "city"] : ["city", "town", "village", "neighbourhood"]]],
+        ? ["country", "state", "city"] : content.regionalPlaces]],
       layout: {
         "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]],
         "text-font": ["Noto Sans Regular"],

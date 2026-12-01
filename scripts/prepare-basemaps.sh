@@ -22,4 +22,8 @@ extract san-francisco --minzoom=7 --maxzoom=13 --bbox=-123.08,36.96,-121.66,38.3
 extract tahoe --minzoom=7 --maxzoom=13 --bbox=-120.52,38.58,-119.67,39.50
 extract san-diego --minzoom=7 --maxzoom=13 --bbox=-117.77,32.48,-116.70,33.38
 
+if [[ ! -s "$output_dir/san-francisco-lean-v1.pmtiles" ]]; then
+  node scripts/prepare-lean-basemap.mjs "$output_dir/san-francisco.pmtiles" "$output_dir/san-francisco-lean-v1.pmtiles"
+fi
+
 python3 scripts/prepare-map-relief.py

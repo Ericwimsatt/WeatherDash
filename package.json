@@ -17,9 +17,11 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261119.1",
+    "@mapbox/vector-tile": "3.0.0",
     "@octanejs/vite-plugin": "0.6.5",
     "@tsrx/oxc": "0.24.0",
     "@types/node": "24.19.2",
+    "pbf": "5.2.1",
     "typescript": "5.9.3",
     "vite": "8.3.8",
     "wrangler": "4.165.0"

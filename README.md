@@ -32,32 +32,36 @@ The homepage is a pannable MapLibre basemap. The three buttons under the map
 frame San Francisco, the full Lake Tahoe basin, and San Diego. The map uses an
 OpenStreetMap-based Protomaps overview through zoom 6 and regional extracts
 through zoom 13. Natural Earth supplies broad shaded relief worldwide.
-All three regions use USGS 3DEP relief and OpenStreetMap park shapes.
-San Francisco also shows the original Golden Gate and Bay Bridge
-illustrations. The road layer uses only motorways, trunk roads, and primary
-roads, with road tiles capped at zoom 10. Interstates get a wider white
-stroke with a tan outline. Other major roads use a thin tan stroke.
+All three regions use USGS 3DEP terrain and OpenStreetMap park shapes.
+San Francisco uses crisp vector elevation bands, a lean regional archive,
+and the original Golden Gate and Bay Bridge illustrations. Only motorways,
+trunk roads, and primary roads are shown. Tahoe and San Diego still use
+their separate road source capped at zoom 10. The SF map reads roads and
+the rest of its regional features from one archive.
 Existing forecast detail URLs keep using the D1-backed weather pipeline.
 
 For local development, install the [PMTiles CLI](https://docs.protomaps.com/pmtiles/cli)
 and Python with NumPy and Pillow, then run `npm run maps:prepare` before
 `npm run dev`. The build date is pinned in
-`scripts/prepare-basemaps.sh`. Generated files live in `map-data/` and are
-served by Vite in development. `PMTILES_BIN` and `PROTOMAPS_ARCHIVE` can
-override the local extractor and source archive.
+`scripts/prepare-basemaps.sh`. That command generates
+`san-francisco-lean-v1.pmtiles` from the full SF extract. Generated files
+live in `map-data/` and are served by Vite in development. `PMTILES_BIN` and
+`PROTOMAPS_ARCHIVE` can override the local extractor and source archive.
 
-For Pages, serve the generated `*.pmtiles` and `*-terrain.webp` files
-from an R2 custom domain and set
+For Pages, publish `world.pmtiles`, `world-terrain.pmtiles`,
+`san-francisco-lean-v1.pmtiles`, `tahoe.pmtiles`, `san-diego.pmtiles`,
+`tahoe-terrain.webp`, and `san-diego-terrain.webp` to an R2 custom domain. Set
 `VITE_MAP_DATA_URL` to the URL of that archive directory before building.
 Allow the Pages origin to issue range GETs and expose `ETag` and
 `Content-Range` in the bucket's CORS settings. The PMTiles files stay
 outside the Pages build. [Protomaps hosting setup](https://docs.protomaps.com/pmtiles/cloud-storage)
 
-The published tiles and relief images would occupy 93.2 MB in R2, about
-0.93% of the 10 GB-month Standard free storage allowance. This map is
-rendered in the browser. Tiles served from R2 use storage and GET
+The published tiles and relief images would occupy about 71.7 MB in R2.
+This map is rendered in the browser. Tiles served from R2 use storage and GET
 operations, with no map requests routed through Pages Functions or D1.
 Cloudflare account-wide usage is separate from these asset measurements.
+See the [terrain plan](docs/simplified-terrain-requirements.md#lean-san-francisco-prototype)
+for the lean map and scrolling-buffer measurements.
 
 The original three-region smoke test measured 8.0–9.5 MiB of JavaScript
 heap and 367–414 MiB of Chrome renderer RSS. The revised test included a

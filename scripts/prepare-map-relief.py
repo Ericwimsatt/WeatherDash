@@ -125,5 +125,7 @@ if __name__ == "__main__":
     target.mkdir(parents=True, exist_ok=True)
     build_world_relief(target)
     for region_id, region_bounds in REGIONS.items():
+        if region_id == "san-francisco":
+            continue  # The San Francisco map uses the bundled vector terrain.
         if not (target / f"{region_id}-terrain.webp").exists():
             draw_relief(region_id, region_bounds, target)

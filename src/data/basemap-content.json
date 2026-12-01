@@ -1,0 +1,5 @@
+{
+  "roads": ["motorway", "trunk", "primary"],
+  "roadMinZoomLimit": 8,
+  "regionalPlaces": ["city", "town", "village", "neighbourhood"]
+}
