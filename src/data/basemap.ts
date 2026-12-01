@@ -26,6 +26,7 @@ const interstate: ExpressionSpecification = ["==", ["get", "network"], "US:I"];
 const lineJoins = { "line-cap": "round", "line-join": "round" } as const;
 
 const attribution = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const etopoAttribution = '<a href="https://www.ncei.noaa.gov/products/etopo-global-relief-model">NOAA NCEI ETOPO 2022</a>';
 
 function mapDataRoot(origin: string) {
   const root = new URL(import.meta.env.VITE_MAP_DATA_URL || "/map-data/", origin);
@@ -34,7 +35,9 @@ function mapDataRoot(origin: string) {
 }
 
 export function mapArchiveUrl(origin: string, id: string) {
-  const filename = id === leanBasemapRegion ? "san-francisco-lean-v1" : id;
+  let filename = id;
+  if (id === leanBasemapRegion) filename = "san-francisco-lean-v1";
+  if (id === "world-terrain") filename = "world-bands-vector-v1";
   return new URL(`${filename}.pmtiles`, mapDataRoot(origin)).href;
 }
 
@@ -77,10 +80,7 @@ export function basemapStyle(origin: string): StyleSpecification {
   const archive = (id: string) => `pmtiles://${mapArchiveUrl(origin, id)}`;
   const sources: Record<string, SourceSpecification> = {
     world: { type: "vector", url: archive("world"), attribution },
-    "world-terrain": {
-      type: "raster", url: archive("world-terrain"), tileSize: 256,
-      attribution: '<a href="https://www.naturalearthdata.com/downloads/50m-raster-data/50m-shaded-relief/">Natural Earth relief</a>',
-    },
+    "world-terrain": { type: "vector", url: archive("world-terrain"), attribution: etopoAttribution },
   };
   const layers: LayerSpecification[] = [
     { id: "sea", type: "background", paint: { "background-color": water } },
@@ -94,8 +94,9 @@ export function basemapStyle(origin: string): StyleSpecification {
     layers.push({ id: `${id}-land`, type: "fill", source: id, "source-layer": "earth", paint: { "fill-color": land } });
   }
   layers.push(
-    { id: "world-terrain", type: "raster", source: "world-terrain",
-      paint: { "raster-fade-duration": 0, "raster-opacity": .82 } },
+    { id: "world-terrain", type: "fill", source: "world-terrain", "source-layer": "elevation",
+      layout: { "fill-sort-key": ["get", "tier"] },
+      paint: { "fill-color": ["to-color", ["at", ["get", "tier"], ["literal", sfTerrainRecipe.land]]] } },
     { id: "world-water", type: "fill", source: "world", "source-layer": "water", filter: polygonOnly, paint: { "fill-color": water } },
   );
 

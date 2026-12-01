@@ -51,6 +51,7 @@ export function MapPage({ search, onRegionChange }: {
       const { protocol } = requests;
       closeRequests = () => { requests.close(); lib.removeProtocol("pmtiles"); };
       lib.addProtocol("pmtiles", protocol.tile);
+      const showWorld = new URLSearchParams(search).get("view") === "world";
       const view = new lib.Map({
         container: element,
         style: {
@@ -58,7 +59,7 @@ export function MapPage({ search, onRegionChange }: {
           sources: { "world-terrain": atlas.sources["world-terrain"] },
           layers: atlas.layers.filter(layer => layer.type === "background" || layer.source === "world-terrain"),
         },
-        bounds: selected.current.bounds,
+        ...(showWorld ? { center: [10, 18], zoom: 1.7 } : { bounds: selected.current.bounds }),
         fitBoundsOptions: { padding: 28 },
         minZoom: 1.5,
         maxZoom: 16,

@@ -1,5 +1,8 @@
 # Follow-ups
 
+- Soften the edges of full-detail map coverage. Blend the regional terrain
+  into the world elevation bands across a transition area so panning past
+  the boundary feels gradual. Keep individual elevation band borders crisp.
 - Replace fixed PST (UTC−08:00, without daylight saving) with location-aware
   IANA timezones and a user display preference. Plan a migration to unambiguous
   UTC storage; recalculate local daily buckets and verify DST boundaries.

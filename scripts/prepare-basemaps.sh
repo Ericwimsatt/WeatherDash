@@ -26,4 +26,8 @@ if [[ ! -s "$output_dir/san-francisco-lean-v1.pmtiles" ]]; then
   node scripts/prepare-lean-basemap.mjs "$output_dir/san-francisco.pmtiles" "$output_dir/san-francisco-lean-v1.pmtiles"
 fi
 
+if [[ ! -s "$output_dir/world-bands-vector-v1.pmtiles" ]]; then
+  python3 scripts/prepare-world-bands.py --output-dir "$output_dir"
+fi
+
 python3 scripts/prepare-map-relief.py

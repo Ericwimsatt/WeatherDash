@@ -11,7 +11,7 @@ weather overlays.
 
 Start with San Francisco, the full Lake Tahoe basin and its surrounding
 mountains, and San Diego. Give all three the same terrain treatment. Use the
-existing Natural Earth shaded-relief overview outside those areas and at
+world vector elevation bands outside those areas and at
 world zooms. Keep the regional bounds and the existing park, water, road,
 bridge, and label layers.
 
@@ -104,8 +104,8 @@ meet the client request and transfer budgets.
 
 ## San Francisco prototype
 
-The prototype covers the city and nearby shoreline. Natural Earth relief
-is visible beyond the prototype footprint. MapLibre draws simplified
+The prototype covers the city and nearby shoreline. World elevation bands
+are visible beyond the prototype footprint. MapLibre draws simplified
 terrain polygons so their edges stay crisp when zooming in. The five tiers
 use breaks at 60, 120, 180, and 240 meters, the selected revision 3 browns,
 and a lower-contrast green palette. Park intersections come from zoom 12 of
@@ -237,6 +237,34 @@ matched pan, zoom, and region-switch sequence, renderer RSS on returning to
 SF went from 665 to 540 MiB on desktop and 581 to 513 MiB at phone width.
 These are samples from software-rendered Chrome. A physical-phone memory
 check is still needed before release.
+
+### World elevation bands
+
+The world layer uses NOAA ETOPO 2022 ice-surface elevations
+sampled every 12 arcminutes. It uses the SF land palette with broad world
+thresholds at 250, 750, 1,500, and 2,500 m. The basemap supplies the lowest
+land color and the water mask. The world archive covers zooms 0 through 5
+and the existing regional layers draw above it at closer zooms.
+
+The selected vector archive is 400,106 bytes. The prior shaded-relief
+archive was 918,672 bytes, and the flat-color raster trial was 463,975
+bytes. At the world camera (zoom 1.7), local Chrome read 33,752 bytes in 5
+requests for the vector terrain on both viewport sizes. The raster trial
+transferred 46,816 bytes in 27 requests on desktop and 28,324 bytes in 10
+requests at phone width. These figures count only the world terrain layer.
+The vector edges remained crisp when zoomed in outside regional coverage.
+
+`npm run maps:prepare` generates the world bands when the archive is
+missing. The generator uses NumPy, SciPy, ContourPy, Shapely 2, and
+`mapbox-vector-tile`. It downloads a temporary NOAA subset by default and
+also accepts a cached subset via `--elevation PATH`.
+
+```sh
+python3 scripts/prepare-world-bands.py
+```
+
+Open `/?view=world` to start at the world camera. Smoothing the boundary
+between world bands and full regional detail is tracked in `user_todo.md`.
 
 ## Find the pre-scrollable San Francisco visuals
 
