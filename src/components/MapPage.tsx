@@ -46,7 +46,7 @@ export function MapPage({ search, onRegionChange }: {
       const origin = window.location.origin;
       const atlas = basemapStyle(origin);
       const terrain = regionalTerrain(origin);
-      const archiveUrls = ["world", "world-terrain", ...mapRegions.map(({ id }) => id)].map(id => mapArchiveUrl(origin, id));
+      const archiveUrls = ["world", ...mapRegions.map(({ id }) => id)].map(id => mapArchiveUrl(origin, id));
       const requests = mapTileRequests(pmtiles, archiveUrls);
       const { protocol } = requests;
       closeRequests = () => { requests.close(); lib.removeProtocol("pmtiles"); };
@@ -56,8 +56,8 @@ export function MapPage({ search, onRegionChange }: {
         container: element,
         style: {
           ...atlas,
-          sources: { "world-terrain": atlas.sources["world-terrain"] },
-          layers: atlas.layers.filter(layer => layer.type === "background" || layer.source === "world-terrain"),
+          sources: {},
+          layers: atlas.layers.filter(layer => layer.type === "background"),
         },
         ...(showWorld ? { center: [10, 18], zoom: 1.7 } : { bounds: selected.current.bounds }),
         fitBoundsOptions: { padding: 28 },
@@ -81,7 +81,7 @@ export function MapPage({ search, onRegionChange }: {
       orderedIds.splice(orderedIds.indexOf("world-places"), 0, "sf-bridges");
       const sources = { ...atlas.sources, ...Object.fromEntries(terrain.map(({ source, layer }) => [layer.id, source])) };
       let styleReady = false;
-      let activeSources = new Set(["world-terrain"]);
+      let activeSources = new Set<string>();
       let fallback = false;
 
       const addOrderedLayer = (layer: LayerSpecification) => {
@@ -94,7 +94,7 @@ export function MapPage({ search, onRegionChange }: {
         const longitude = view.getCenter().lng;
         const visible = mapViewport(view);
         const buffered = mapViewport(view, 1);
-        const desired = new Set(["world-terrain"]);
+        const desired = new Set<string>();
         let covered = false;
         if (zoom >= 7) {
           for (const { id, detail } of mapRegions) {

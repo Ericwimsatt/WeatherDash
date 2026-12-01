@@ -11,13 +11,12 @@ weather overlays.
 
 Start with San Francisco, the full Lake Tahoe basin and its surrounding
 mountains, and San Diego. Give all three the same terrain treatment. Use the
-world vector elevation bands outside those areas and at
-world zooms. Keep the regional bounds and the existing park, water, road,
-bridge, and label layers.
+plain overview basemap outside detailed terrain coverage. Keep the
+regional bounds and the existing park, water, road, bridge, and label layers.
 
 ## Continuous panning in the full product
 
-Keep a continuous overview basemap and broad terrain under the regional
+Keep a continuous overview basemap under the regional
 detail. Treat region buttons as camera shortcuts. Panning into another
 region should bring in its detail automatically. When detailed coverage
 is unavailable or still loading, the overview should continue across the
@@ -53,7 +52,7 @@ meet the client request and transfer budgets.
    of the park boundary. Use consistent palettes across the three regions.
 4. **Preserve alignment and coverage.** Align the bands and water mask to
    the basemap. Handle missing data separately from valid low elevations.
-   Check the transition to the worldwide relief at the regional coverage
+   Check the transition to the overview basemap at the regional coverage
    edge. Keep the same simplified band geometry and crisp boundaries when
    zooming in.
 5. **Save the shapes that the map draws.** Treat any elevation grid as a
@@ -238,9 +237,9 @@ SF went from 665 to 540 MiB on desktop and 581 to 513 MiB at phone width.
 These are samples from software-rendered Chrome. A physical-phone memory
 check is still needed before release.
 
-### World elevation bands
+### Previous world elevation bands
 
-The world layer uses NOAA ETOPO 2022 ice-surface elevations
+The previous world layer used NOAA ETOPO 2022 ice-surface elevations
 sampled every 12 arcminutes. It uses the SF land palette with broad world
 thresholds at 250, 750, 1,500, and 2,500 m. The basemap supplies the lowest
 land color and the water mask. The world archive covers zooms 0 through 5
@@ -254,17 +253,7 @@ transferred 46,816 bytes in 27 requests on desktop and 28,324 bytes in 10
 requests at phone width. These figures count only the world terrain layer.
 The vector edges remained crisp when zoomed in outside regional coverage.
 
-`npm run maps:prepare` generates the world bands when the archive is
-missing. The generator uses NumPy, SciPy, ContourPy, Shapely 2, and
-`mapbox-vector-tile`. It downloads a temporary NOAA subset by default and
-also accepts a cached subset via `--elevation PATH`.
-
-```sh
-python3 scripts/prepare-world-bands.py
-```
-
-Open `/?view=world` to start at the world camera. Smoothing the boundary
-between world bands and full regional detail is tracked in `user_todo.md`.
+Open `/?view=world` to start at the world camera.
 
 ## Find the pre-scrollable San Francisco visuals
 
@@ -306,6 +295,6 @@ is also present in the current checkout.
 - [Terrain generation](../scripts/prepare-map-relief.py) contains the
   USGS GeoTIFF export, height bands, hill shading, and WebP export.
 - [Basemap styling](../src/data/basemap.ts) places the rasters on the map
-  and controls the blend between world and regional relief.
+  and controls the transition to regional terrain.
 - [Map asset preparation](../scripts/prepare-basemaps.sh) is the entry
   point for regenerating the map assets.
