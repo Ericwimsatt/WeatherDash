@@ -28,40 +28,47 @@ npm run functions:build
 
 ## Map homepage
 
-The homepage is a pannable MapLibre basemap. The three buttons under the map
-frame San Francisco, the full Lake Tahoe basin, and San Diego. The map uses an
-OpenStreetMap-based Protomaps overview through zoom 6 and regional extracts
-through zoom 13. Terrain detail appears within the three regional maps.
-The world overview shows the basemap at all scales outside regional detail.
-Open `/?view=world` to start at the world overview.
-All three regions use USGS 3DEP terrain and OpenStreetMap park shapes.
-San Francisco uses crisp vector elevation bands, a lean regional archive,
-and the original Golden Gate and Bay Bridge illustrations. Only motorways,
-trunk roads, and primary roads are shown. Tahoe and San Diego still use
-their separate road source capped at zoom 10. The SF map reads roads and
-the rest of its regional features from one archive.
+The homepage is a pannable MapLibre basemap. The three buttons frame San
+Francisco, Lake Tahoe, and San Diego. The world overview uses OpenStreetMap
+features from Protomaps through zoom 6. A single California-wide basemap
+archive goes through zoom 12 and a separate continuous terrain archive
+goes through zoom 10 and reuses those contours at higher zooms. Both extend past the state boundary. San Francisco
+also shows the original Golden Gate and Bay Bridge illustrations.
 Existing forecast detail URLs keep using the D1-backed weather pipeline.
 
 For local development, install the [PMTiles CLI](https://docs.protomaps.com/pmtiles/cli)
-and Python with NumPy, Pillow, SciPy, ContourPy, Shapely 2, and
+and Python with NumPy, Pillow, ContourPy, Shapely 2, and
 `mapbox-vector-tile`, then run `npm run maps:prepare` before `npm run dev`.
-The preparation command generates `san-francisco-lean-v1.pmtiles` from the
-full SF extract.
+The preparation command generates California-wide basemap and terrain
+PMTiles archives. Keep the original GeoTIFFs as build inputs. The
+browser downloads only the vector tiles it needs.
+For an offline terrain build, `MAP_ELEVATION_DIR` can point to cached
+EPSG:3857 elevation exports named `california.tiff` and covering the recipe
+bounds. The contour settings are in `src/data/regional-terrain.json`.
 Generated files live in `map-data/` and are served by Vite in development.
 The Protomaps build date is pinned in `scripts/prepare-basemaps.sh`.
 `PMTILES_BIN` and `PROTOMAPS_ARCHIVE` can override the local extractor and
 source archive.
 
-For Pages, publish `world.pmtiles`,
-`san-francisco-lean-v1.pmtiles`, `tahoe.pmtiles`, `san-diego.pmtiles`,
-`tahoe-terrain.webp`, and `san-diego-terrain.webp` to an R2 custom domain. Set
+For Pages, publish `world.pmtiles`, `california-lean-v4.pmtiles`, and
+`california-terrain-v4.pmtiles` to an R2 custom domain. Set
 `VITE_MAP_DATA_URL` to the URL of that archive directory before building.
 Allow the Pages origin to issue range GETs and expose `ETag` and
 `Content-Range` in the bucket's CORS settings. The PMTiles files stay
 outside the Pages build. [Protomaps hosting setup](https://docs.protomaps.com/pmtiles/cloud-storage)
 
-This map is rendered in the browser. Tiles served from R2 use storage and GET
-operations, with no map requests routed through Pages Functions or D1.
+The browser keeps drawing the basemap during movement. After movement
+stops, it uses cached elevation and delays additional terrain range reads
+by 200 ms. The last loaded terrain level stays visible while MapLibre
+loads a replacement for the whole viewport. Visible tiles load first,
+then the browser warms half a
+viewport beyond each edge. Terrain is hidden for visible map areas larger
+than half of California's total area, about 212,000 km². Weather prefetch
+uses the existing location cache and a separate ten-second dwell, and only
+runs when a supported forecast point is in view.
+
+Terrain and basemap requests go to R2. Weather requests use the existing
+Pages Functions and D1 weather pipeline.
 Cloudflare account-wide usage is separate from these asset measurements.
 See the [terrain plan](docs/simplified-terrain-requirements.md#lean-san-francisco-prototype)
 for the lean map and scrolling-buffer measurements.

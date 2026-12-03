@@ -64,8 +64,9 @@ meet the client request and transfer budgets.
 
 1. Store each elevation area as a polygon or multipolygon, with a tier ID
    and its boundary coordinates. In GeoJSON, the longitude and latitude
-   of each vertex locate the shape. Include interior rings where the fill
-   has holes.
+   of each vertex locate the shape. In the regional archive, the tile
+   locates the geometry and vertices use coordinates within that tile.
+   Include interior rings where the fill has holes.
 2. Store the elevation thresholds once per region. A polygon can carry
    `tier: 2`, for example, and refer to the San Francisco range from 120 m
    up to 180 m. Use the tier to select the fill color.
@@ -103,30 +104,35 @@ meet the client request and transfer budgets.
 
 ## San Francisco prototype
 
-The prototype covers the city and nearby shoreline. World elevation bands
-are visible beyond the prototype footprint. MapLibre draws simplified
-terrain polygons so their edges stay crisp when zooming in. The five tiers
-use breaks at 60, 120, 180, and 240 meters, the selected revision 3 browns,
-and a lower-contrast green palette. Park intersections come from zoom 12 of
-the regional PMTiles archive. Regional terrain sources load when their
-bounds enter the viewport and are removed when they leave.
+The prototype covers closed landforms around San Francisco and Mount
+Tamalpais. The 60 m foothill contour around Mount Tam closes within the
+survey. Near sea level, it joins much more of the mainland and runs past
+the survey limits. The selected component follows the 60 m contour across
+Marin instead of stopping at the old rectangular crop. The existing city
+tiers have breaks at 60, 120, 180, and 240 m. Extra breaks at 400 and 600 m
+give the taller ridges and summit distinct bands. The lower-contrast park
+palette still comes from intersections with the regional park polygons.
 
-With local map assets prepared and NumPy, Pillow, ContourPy, and Shapely 2
-installed, run this from the project root to regenerate the GeoJSON. The
-script requests a 200 × 225 USGS 3DEP grid and reads it into memory. The
-normal build writes only the finished GeoJSON. An offline run can pass
-`--elevation PATH` with an EPSG:3857 GeoTIFF covering the prototype bounds.
-The bundled polygons use the cached 800 × 900 USGS Bay Area export cropped
-and resampled to the smaller grid.
+The regional fills fade in from zoom 7 to 9 while contour edges stay
+crisp. Tahoe and San Diego use the same generator, with a feathered
+outer coverage edge where landforms continue beyond the survey.
 
-```sh
-python3 scripts/prepare-sf-terrain.py
-```
+`npm run maps:prepare` rebuilds the regional archive when missing. The
+generator requests a 450 × 500 USGS 3DEP grid. An offline run can pass
+`--elevation PATH` with an EPSG:3857 GeoTIFF covering the recipe bounds.
+It writes contour tiles to an intermediate archive, which the build
+merges into the existing SF basemap tiles. The browser reads the same
+regional source for terrain, roads, parks, and labels. Use `--output`
+with a `.geojson` path to inspect the untiled polygons offline.
 
-In the initial San Francisco view, Chrome requested one GeoJSON file of
-**140,169 bytes** uncompressed, or **31,345 bytes** when gzipped offline.
-The earlier raster prototype requested one 19,948-byte WebP. The original
-map requested 828,218 bytes across three regional terrain images.
+The original San Francisco-only generator is available in commit
+`fac42c5`. The current build uses the statewide recipe below.
+
+The earlier prototype requested a separate 140,169-byte GeoJSON file.
+In a matched local Chrome comparison, the tiled terrain reduced first-idle
+map data from 266 KB to 132 KB on desktop and from 367 KB to 243 KB at
+phone width. The SF archive grew from 7.09 MB to 7.43 MB to cover the
+larger area. Panning to Mount Tam loads its detailed tiles as needed.
 
 A local Chrome run with SwiftShader measured 445 MiB of renderer RSS
 and 331 MiB of GPU-process RSS at the default desktop view with the
@@ -209,11 +215,11 @@ Retain the current camera limits while reducing tile content and requests.
 
 ### Lean San Francisco prototype
 
-The lean archive preserves the original coverage and zooms 7 through 13.
+The first lean archive preserved the original coverage and zooms 7 through 13.
 It retains land and water geometry, park and beach polygons, selected roads,
 and place labels. The build strips unrelated layers and attributes. An
 offline comparison verified the retained geometry across all 1,806 tiles.
-The archive shrank from **28.3 MB to 7.1 MB**. One complete serving set
+That archive shrank from **28.3 MB to 7.1 MB**. One complete serving set
 would shrink from **92.9 MB to 71.7 MB** without changing the zoom controls.
 
 Regional tile sources activate within one extra viewport on each side and
@@ -240,9 +246,10 @@ check is still needed before release.
 ### Previous world elevation bands
 
 The previous world layer used NOAA ETOPO 2022 ice-surface elevations
-sampled every 12 arcminutes. It uses the SF land palette with broad world
-thresholds at 250, 750, 1,500, and 2,500 m. The basemap supplies the lowest
-land color and the water mask. The world archive covers zooms 0 through 5
+sampled every 12 arcminutes. The mountain bands use a cool gray palette,
+with world thresholds at 250, 750, 1,500,
+and 2,500 m. The basemap supplies the lowest land color and the water mask.
+The world archive covers zooms 0 through 5
 and the existing regional layers draw above it at closer zooms.
 
 The selected vector archive is 400,106 bytes. The prior shaded-relief
@@ -290,11 +297,27 @@ Open [the historical homepage](http://127.0.0.1:4489/). Its terrain comes
 from [the original SF SVG](../src/assets/maps/san-francisco.svg), which
 is also present in the current checkout.
 
-## Current implementation pointers
+## Current implementation
 
-- [Terrain generation](../scripts/prepare-map-relief.py) contains the
-  USGS GeoTIFF export, height bands, hill shading, and WebP export.
-- [Basemap styling](../src/data/basemap.ts) places the rasters on the map
-  and controls the transition to regional terrain.
-- [Map asset preparation](../scripts/prepare-basemaps.sh) is the entry
-  point for regenerating the map assets.
+One continuous California survey supplies the vector bands, including the
+areas between the camera shortcuts. The generator derives local relief
+from a 2,800 × 3,200 [USGS 3DEP](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services)
+Web Mercator grid. It estimates nearby low ground with the 20th percentile
+in a roughly 30 km-wide neighborhood. The same six band breaks, 60, 120,
+180, 260, 420, and 650 m above the local reference, work from coastal hills
+to higher valleys. Tiles trace the same band thresholds from the shared survey grid and
+sample across tile boundaries. A Protomaps park mask sampled at twice the
+elevation grid resolution supplies the stronger green bands. Water, roads and labels draw above the terrain.
+
+The basemap and terrain have independent archives. When the zoom changes,
+the browser keeps using the previous terrain level until all visible tiles
+at the replacement level are ready. The 200 ms terrain fetch delay,
+half-viewport lookahead, and half-California area cutoff still apply.
+
+- [Terrain recipe](../src/data/regional-terrain.json) records coverage,
+  grid size, band breaks, and the shared palettes.
+- [Terrain generator](../scripts/prepare-regional-terrain.py) generates
+  vector contours from overlapping samples of the continuous survey.
+- [Basemap style](../src/data/basemap.ts) provides the layer order and palettes.
+- [Map asset preparation](../scripts/prepare-basemaps.sh) builds the
+  current serving archives.

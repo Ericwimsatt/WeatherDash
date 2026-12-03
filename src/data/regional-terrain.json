@@ -1,0 +1,10 @@
+{
+  "archiveVersion": 4,
+  "bounds": [-125, 31.7, -113.65, 42.45],
+  "grid": [2800, 3200],
+  "thresholds": [60, 120, 180, 260, 420, 650],
+  "maxZoom": 10,
+  "parkKinds": ["park", "national_park", "nature_reserve", "protected_area", "wood", "forest", "recreation_ground"],
+  "land": ["#f0ede1", "#f0e0ca", "#e8d2b4", "#dfc19d", "#d5b288", "#cca47d", "#c39a72"],
+  "park": ["#dce7ce", "#d8e5c4", "#ceddb6", "#c1d3a5", "#b2c791", "#a1b980", "#8da76d"]
+}

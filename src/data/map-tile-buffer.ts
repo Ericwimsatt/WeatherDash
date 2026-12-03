@@ -24,10 +24,50 @@ export function extentContains(outer: MapExtent, inner: MapExtent) {
     && outer.south <= inner.south && outer.north >= inner.north;
 }
 
+// Upper bound for terrain display, measured over the visible geographic extent.
+const HALF_CALIFORNIA_KM2 = 163_694.74 * 2.589988 / 2;
+export function showMapTerrain(extent: MapExtent, zoom: number) {
+  const radians = Math.PI / 180;
+  const latitude = (degrees: number) => Math.sin(Math.max(-90, Math.min(90, degrees)) * radians);
+  const area = 6371.0088 ** 2 * Math.min(360, extent.east - extent.west) * radians
+    * (latitude(extent.north) - latitude(extent.south));
+  return zoom > 7 && area > 0 && area <= HALF_CALIFORNIA_KM2;
+}
+
+export function createTileReadGate() {
+  let open = false;
+  const waiting = new Set<() => void>();
+  return {
+    pause() { open = false; },
+    resume() {
+      open = true;
+      for (const ready of waiting) ready();
+    },
+    wait(signal: AbortSignal) {
+      if (open) return;
+      return new Promise<void>((resolve, reject) => {
+        const ready = () => {
+          waiting.delete(ready);
+          signal.removeEventListener("abort", abort);
+          resolve();
+        };
+        const abort = () => {
+          waiting.delete(ready);
+          reject(signal.reason);
+        };
+        waiting.add(ready);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+      });
+    },
+  };
+}
+
 // Keep compressed ranges, and share concurrent reads between MapLibre and the pan buffer.
 export function mapTileRequests(
   pmtiles: { Protocol: typeof Protocol; PMTiles: typeof PMTiles; FetchSource: typeof FetchSource },
   archiveUrls: string[],
+  deferred = new Map<string, ReturnType<typeof createTileReadGate>>(),
 ) {
   const protocol = new pmtiles.Protocol();
   const cache = new Map<string, RangeResponse>();
@@ -37,9 +77,9 @@ export function mapTileRequests(
   let cacheBytes = 0;
   for (const url of archiveUrls) {
     const remote = new pmtiles.FetchSource(url);
-    protocol.add(new pmtiles.PMTiles({
+    const source = {
       getKey: () => url,
-      async getBytes(offset, length, signal, etag) {
+      async getBytes(offset: number, length: number, signal?: AbortSignal, etag?: string): Promise<RangeResponse> {
         signal?.throwIfAborted();
         const key = `${url}|${offset}|${length}`;
         const hit = cache.get(key);
@@ -47,6 +87,12 @@ export function mapTileRequests(
           cache.delete(key);
           cache.set(key, hit);
           return { ...hit, data: hit.data.slice(0) };
+        }
+        const gate = deferred.get(url);
+        const permission = gate?.wait(signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal);
+        if (permission) {
+          await permission;
+          return this.getBytes(offset, length, signal, etag);
         }
         const pendingKey = `${key}|${etag ?? ""}`;
         let pending = inflight.get(pendingKey);
@@ -71,12 +117,13 @@ export function mapTileRequests(
         signal?.throwIfAborted();
         return { ...response, data: response.data.slice(0) };
       },
-    }));
+    };
+    protocol.add(new pmtiles.PMTiles(source));
   }
   return { protocol, close: () => { lifetime.abort(); cache.clear(); } };
 }
 
-export function bufferVisibleTiles(view: MapLibreMap, archiveUrl: string, protocol: Protocol) {
+export function bufferVisibleTiles(view: MapLibreMap, archiveUrl: string, protocol: Protocol, margin = 1) {
   const archive = protocol.get(archiveUrl);
   let previous = "";
   let controller: AbortController | undefined;
@@ -96,7 +143,7 @@ export function bufferVisibleTiles(view: MapLibreMap, archiveUrl: string, protoc
     if (zoom < header.minZoom) return;
     const size = 2 ** zoom;
     const center = view.getCenter();
-    const buffered = mapViewport(view, 1);
+    const buffered = mapViewport(view, margin);
     const bounds = extentInWorld([header.minLon, header.minLat, header.maxLon, header.maxLat], center.lng);
     if (!extentIntersects(buffered, bounds)) return;
     const wrap = bounds.west - header.minLon;

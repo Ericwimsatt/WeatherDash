@@ -1,16 +1,16 @@
 import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 import { openLocalPMTiles } from "./local-pmtiles.mjs";
-import recipe from "../src/data/sf-terrain.json" with { type: "json" };
+import terrain from "../src/data/regional-terrain.json" with { type: "json" };
 
 const [archivePath] = process.argv.slice(2);
-const [width, height] = recipe.grid;
+const [width, height] = terrain.grid;
 const { archive, close } = await openLocalPMTiles(archivePath);
 
-// Read the same land-use data the basemap draws, at the city detail zoom.
-const zoom = 12;
+// Use a consistent detail level across the statewide park mask.
+const zoom = 11;
 const tilesAcross = 2 ** zoom;
-const [west, south, east, north] = recipe.bounds;
+const [west, south, east, north] = terrain.bounds;
 const tileX = longitude => (longitude + 180) / 360 * tilesAcross;
 const tileY = latitude => (1 - Math.asinh(Math.tan(latitude * Math.PI / 180)) / Math.PI) / 2 * tilesAcross;
 const left = tileX(west);
@@ -27,7 +27,7 @@ try {
       const landUse = new VectorTile(new PbfReader(tile.data)).layers.landuse;
       for (let i = 0; i < (landUse?.length ?? 0); i++) {
         const feature = landUse.feature(i);
-        if (feature.type !== 3 || !recipe.parkKinds.includes(feature.properties.kind)) continue;
+        if (feature.type !== 3 || !terrain.parkKinds.includes(feature.properties.kind)) continue;
         // The MVT coordinates are already projected, including interior rings.
         rings.push(feature.loadGeometry().map(ring => ring.map(point => [
           (x + point.x / feature.extent - left) * scaleX - 0.5,

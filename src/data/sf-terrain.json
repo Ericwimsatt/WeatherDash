@@ -1,8 +1,0 @@
-{
-  "bounds": [-122.60, 37.63, -122.31, 37.88],
-  "grid": [200, 225],
-  "thresholds": [60, 120, 180, 240],
-  "parkKinds": ["park", "national_park", "nature_reserve", "protected_area", "wood", "forest", "recreation_ground"],
-  "land": ["#f0ede1", "#f0e0ca", "#e8d2b4", "#dfc19d", "#d5b288"],
-  "park": ["#dce7ce", "#d9e5ca", "#d4e3c5", "#cfdebe", "#c9dab8"]
-}

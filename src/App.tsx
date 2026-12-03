@@ -613,7 +613,7 @@ export function App() {
             <Swim location={spot} inland={inland} today={today} range={range} timeline={timeline} daily={daily} showFixedRuler />
             <RegionalTemperatures today={today} range={range} timeline={timeline} onNavigate={navigate} />
           </div>
-        </> : <MapPage search={mapSearch} onRegionChange={(id) => {
+        </> : <MapPage search={mapSearch} range={range} onRegionChange={(id) => {
           const search = `?region=${id}`;
           history.pushState(null, "", `/${search}`);
           setMapSearch(search);

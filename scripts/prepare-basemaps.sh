@@ -18,12 +18,21 @@ extract() {
 }
 
 extract world --maxzoom=6
-extract san-francisco --minzoom=7 --maxzoom=13 --bbox=-123.08,36.96,-121.66,38.32
-extract tahoe --minzoom=7 --maxzoom=13 --bbox=-120.52,38.58,-119.67,39.50
-extract san-diego --minzoom=7 --maxzoom=13 --bbox=-117.77,32.48,-116.70,33.38
-
-if [[ ! -s "$output_dir/san-francisco-lean-v1.pmtiles" ]]; then
-  node scripts/prepare-lean-basemap.mjs "$output_dir/san-francisco.pmtiles" "$output_dir/san-francisco-lean-v1.pmtiles"
+read -r bounds version <<< "$(node --input-type=module <<'JS'
+import terrain from "./src/data/regional-terrain.json" with { type: "json" };
+console.log(terrain.bounds.join(","), terrain.archiveVersion);
+JS
+)"
+basemap="$output_dir/california-lean-v$version.pmtiles"
+terrain="$output_dir/california-terrain-v$version.pmtiles"
+if [[ ! -s "$basemap" ]]; then
+  extract california --minzoom=7 --maxzoom=12 "--bbox=$bounds"
+  node scripts/prepare-lean-basemap.mjs "$output_dir/california.pmtiles" "$basemap"
 fi
-
-python3 scripts/prepare-map-relief.py
+if [[ ! -s "$terrain" ]]; then
+  elevation_args=()
+  if [[ -n "${MAP_ELEVATION_DIR:-}" && -f "$MAP_ELEVATION_DIR/california.tiff" ]]; then
+    elevation_args=(--elevation "$MAP_ELEVATION_DIR/california.tiff")
+  fi
+  python3 scripts/prepare-regional-terrain.py --parks "$basemap" --output "$terrain" ${elevation_args[@]+"${elevation_args[@]}"}
+fi

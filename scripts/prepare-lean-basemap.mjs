@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
 import { PbfReader, PbfWriter } from "pbf";
 import content from "../src/data/basemap-content.json" with { type: "json" };
-import terrain from "../src/data/sf-terrain.json" with { type: "json" };
+import terrain from "../src/data/regional-terrain.json" with { type: "json" };
 import { openLocalPMTiles } from "./local-pmtiles.mjs";
 
 const [input, output] = process.argv.slice(2);

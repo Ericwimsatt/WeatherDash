@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "octane";
+import { useQueryClient } from "@octanejs/tanstack-query";
 import type { LayerSpecification, Map as MapLibreMap } from "maplibre-gl";
 import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { SF_MAP_BOUNDS } from "../config.ts";
-import { basemapStyle, leanBasemapRegion, mapArchiveUrl, mapRegion, mapRegions, regionalTerrain } from "../data/basemap.ts";
-import { bufferVisibleTiles, extentContains, extentIntersects, extentInWorld, mapTileRequests, mapViewport } from "../data/map-tile-buffer.ts";
+import { LOCATIONS, SF_MAP_BOUNDS } from "../config.ts";
+import { basemapStyle, CALIFORNIA_BOUNDS, mapArchiveUrl, mapRegion, mapRegions } from "../data/basemap.ts";
+import { bufferVisibleTiles, createTileReadGate, extentContains, extentIntersects, extentInWorld, mapTileRequests, mapViewport, showMapTerrain, type MapExtent } from "../data/map-tile-buffer.ts";
+import { mapTerrainDisplay } from "../data/map-terrain-display.ts";
+import type { Range } from "../data/providers.ts";
+import { loadLocation, locationQueryKey } from "../data/repository.ts";
 import sfBridges from "../assets/maps/sf-bridges.svg";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./map-page.css";
@@ -14,10 +18,29 @@ const bridgeSouth = north - (north - south) * 260 / 875;
 const bridgeCoordinates: [[number, number], [number, number], [number, number], [number, number]] =
   [[west, north], [east, north], [east, bridgeSouth], [west, bridgeSouth]];
 
-export function MapPage({ search, onRegionChange }: {
+const TERRAIN_DELAY_MS = 200;
+const WEATHER_DWELL_MS = 10_000;
+const TERRAIN_MARGIN = 0.5;
+
+type MapStop = { visible: MapExtent; signal: AbortSignal };
+
+function afterStop(signal: AbortSignal, delay: number, run: () => void) {
+  const cancel = () => window.clearTimeout(timer);
+  const timer = window.setTimeout(() => {
+    signal.removeEventListener("abort", cancel);
+    run();
+  }, delay);
+  signal.addEventListener("abort", cancel, { once: true });
+}
+
+export function MapPage({ search, range, onRegionChange }: {
   search: string;
+  range: Range;
   onRegionChange: (id: string) => void;
 }) {
+  const queryClient = useQueryClient();
+  const weatherRange = useRef(range);
+  weatherRange.current = range;
   const region = mapRegion(search);
   const selected = useRef(region);
   selected.current = region;
@@ -45,9 +68,10 @@ export function MapPage({ search, onRegionChange }: {
       lib.setWorkerCount(2);
       const origin = window.location.origin;
       const atlas = basemapStyle(origin);
-      const terrain = regionalTerrain(origin);
-      const archiveUrls = ["world", ...mapRegions.map(({ id }) => id)].map(id => mapArchiveUrl(origin, id));
-      const requests = mapTileRequests(pmtiles, archiveUrls);
+      const terrainUrl = mapArchiveUrl(origin, "terrain");
+      const terrainGate = createTileReadGate();
+      const requests = mapTileRequests(pmtiles, [mapArchiveUrl(origin, "world"), mapArchiveUrl(origin, "lean"), terrainUrl],
+        new Map([[terrainUrl, terrainGate]]));
       const { protocol } = requests;
       closeRequests = () => { requests.close(); lib.removeProtocol("pmtiles"); };
       lib.addProtocol("pmtiles", protocol.tile);
@@ -73,13 +97,24 @@ export function MapPage({ search, onRegionChange }: {
       view.touchZoomRotate.disableRotation();
       view.addControl(new lib.NavigationControl({ showCompass: false }), "top-right");
 
-      const tileBuffer = bufferVisibleTiles(view, mapArchiveUrl(origin, leanBasemapRegion), protocol);
-      closeRequests = () => { tileBuffer.close(); requests.close(); lib.removeProtocol("pmtiles"); };
-      const layers = [...atlas.layers];
-      for (const { layer, before } of terrain) layers.splice(layers.findIndex(item => item.id === before), 0, layer);
+      const terrain = mapTerrainDisplay(view, terrainUrl);
+      const terrainBuffer = bufferVisibleTiles(view, terrainUrl, protocol, TERRAIN_MARGIN);
+      const viewportEvents = new EventTarget();
+      let settledView: AbortController | undefined;
+      const stopSettledWork = () => {
+        settledView?.abort();
+        terrainGate.pause();
+        terrainBuffer.stop();
+      };
+      closeRequests = () => {
+        stopSettledWork();
+        terrainBuffer.close();
+        requests.close();
+        lib.removeProtocol("pmtiles");
+      };
+      const { layers, sources } = atlas;
       const orderedIds = layers.map(({ id }) => id);
       orderedIds.splice(orderedIds.indexOf("world-places"), 0, "sf-bridges");
-      const sources = { ...atlas.sources, ...Object.fromEntries(terrain.map(({ source, layer }) => [layer.id, source])) };
       let styleReady = false;
       let activeSources = new Set<string>();
       let fallback = false;
@@ -93,24 +128,14 @@ export function MapPage({ search, onRegionChange }: {
         const zoom = view.getZoom();
         const longitude = view.getCenter().lng;
         const visible = mapViewport(view);
-        const buffered = mapViewport(view, 1);
+        const bounds = extentInWorld(CALIFORNIA_BOUNDS, longitude);
+        const detailed = zoom >= 7 && extentIntersects(mapViewport(view, 1), bounds);
         const desired = new Set<string>();
-        let covered = false;
-        if (zoom >= 7) {
-          for (const { id, detail } of mapRegions) {
-            const bounds = extentInWorld(detail, longitude);
-            if (!extentIntersects(buffered, bounds)) continue;
-            desired.add(id);
-            const roads = `${id}-roads`;
-            if (roads in sources) desired.add(roads);
-            covered ||= extentContains(bounds, visible);
-          }
-          for (const { bounds, layer, minZoom } of terrain) {
-            const extent = extentInWorld([bounds.west, bounds.south, bounds.east, bounds.north], longitude);
-            if (zoom > minZoom && extentIntersects(buffered, extent)) desired.add(layer.id);
-          }
+        if (detailed) desired.add("california");
+        if (!detailed || !extentContains(bounds, visible) || fallback) desired.add("world");
+        if (!showMapTerrain(visible, zoom) || !extentIntersects(mapViewport(view, TERRAIN_MARGIN), bounds)) {
+          terrain.hide();
         }
-        if (!covered || fallback) desired.add("world");
         if (desired.size === activeSources.size && [...desired].every(id => activeSources.has(id))) return;
         for (const id of desired) if (!activeSources.has(id)) view.addSource(id, sources[id]);
         for (const layer of layers) {
@@ -121,13 +146,56 @@ export function MapPage({ search, onRegionChange }: {
         for (const id of activeSources) if (!desired.has(id)) view.removeSource(id);
         activeSources = desired;
       };
-      view.on("move", syncSources);
-      view.on("moveend", syncSources);
-      view.on("resize", syncSources);
-      view.on("movestart", () => { fallback = false; tileBuffer.stop(); });
+      viewportEvents.addEventListener("stop", event => {
+        const { visible, signal } = (event as CustomEvent<MapStop>).detail;
+        syncSources();
+        const bounds = extentInWorld(CALIFORNIA_BOUNDS, view.getCenter().lng);
+        if (!showMapTerrain(visible, view.getZoom()) || !extentIntersects(mapViewport(view, TERRAIN_MARGIN), bounds)) return;
+        terrain.show();
+        afterStop(signal, TERRAIN_DELAY_MS, () => terrainGate.resume());
+      });
+      viewportEvents.addEventListener("stop", event => {
+        const { visible, signal } = (event as CustomEvent<MapStop>).detail;
+        if (view.getZoom() < 7) return;
+        const center = view.getCenter();
+        const wrap = (lon: number) => lon + 360 * Math.round((center.lng - lon) / 360);
+        const distance = (lon: number, lat: number) => (wrap(lon) - center.lng) ** 2 + (lat - center.lat) ** 2;
+        const location = LOCATIONS.filter(({ lat, lon }) => {
+          const wrapped = wrap(lon);
+          return wrapped >= visible.west && wrapped <= visible.east && lat >= visible.south && lat <= visible.north;
+        }).sort((a, b) => distance(a.lon, a.lat) - distance(b.lon, b.lat))[0];
+        if (!location) return;
+        afterStop(signal, WEATHER_DWELL_MS, () => {
+          const range = weatherRange.current;
+          void queryClient.prefetchQuery({
+            queryKey: locationQueryKey(location, range),
+            queryFn: ({ signal: querySignal }) => loadLocation(location, range, { signal: AbortSignal.any([signal, querySignal]) }),
+            staleTime: 5 * 60_000,
+            retry: false,
+          });
+        });
+      });
+      const onStop = () => {
+        if (!styleReady || view.isMoving()) return;
+        stopSettledWork();
+        settledView = new AbortController();
+        viewportEvents.dispatchEvent(new CustomEvent<MapStop>("stop", {
+          detail: { visible: mapViewport(view), signal: settledView.signal },
+        }));
+      };
+
+      view.on("move", () => syncSources());
+      view.on("moveend", onStop);
+      view.on("resize", () => syncSources());
+      view.on("movestart", () => {
+        fallback = false;
+        stopSettledWork();
+        terrain.cancel();
+      });
       view.on("error", event => {
         if ("sourceId" in event && typeof event.sourceId === "string") {
-          if (mapRegions.some(({ id }) => id === event.sourceId) && !fallback) {
+          if (terrain.handleError(event.sourceId)) return;
+          if (event.sourceId === "california" && !fallback) {
             fallback = true;
             syncSources();
           }
@@ -139,16 +207,17 @@ export function MapPage({ search, onRegionChange }: {
       view.on("idle", () => {
         setMapStatus("ready");
         const center = view.getCenter();
-        setQuality(view.getZoom() >= 7 && mapRegions.some(({ detail: [west, south, east, north] }) =>
-          center.lng >= west && center.lng <= east && center.lat >= south && center.lat <= north)
-          ? "detail" : "overview");
-        if (activeSources.has(leanBasemapRegion)) void tileBuffer.fill().catch(() => {
-          // A failed speculative read can be retried normally if it enters the viewport.
+        const bounds = extentInWorld(CALIFORNIA_BOUNDS, center.lng);
+        setQuality(view.getZoom() >= 7 && center.lng >= bounds.west && center.lng <= bounds.east
+          && center.lat >= bounds.south && center.lat <= bounds.north ? "detail" : "overview");
+        terrain.commit();
+        if (terrain.visible) void terrainBuffer.fill().catch(() => {
+          // A failed lookahead can be retried when the tile becomes visible.
         });
       });
       view.on("style.load", () => {
         styleReady = true;
-        syncSources();
+        onStop();
         illustration = new Image();
         illustration.onload = () => {
           if (disposed || !illustration) return;
