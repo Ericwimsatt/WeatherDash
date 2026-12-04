@@ -1,4 +1,4 @@
-import masks from "../data/temperature-land.json" with { type: "json" };
+import masks from "../data/temperature-land.ts";
 import sfLocations from "../src/assets/maps/sf-locations.ts";
 import { SF_NEIGHBORHOOD_ZOOM, inSanFrancisco, temperatureTiles, tileCoordinate, tileKey, type TemperatureTile } from "../shared/map-temperature.ts";
 
