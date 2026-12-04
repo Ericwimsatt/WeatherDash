@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>WeatherDash terrain comparison</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="heading">
+          <h1>Terrain comparison</h1>
+          <output id="camera" aria-label="Map position"></output>
+        </div>
+        <div class="controls">
+          <fieldset id="terrain-mode">
+            <legend class="sr-only">Terrain source</legend>
+            <label><input type="radio" name="terrain" value="current"><span>Current contours</span></label>
+            <label><input type="radio" name="terrain" value="grid" checked><span>Compressed grid</span></label>
+          </fieldset>
+          <label class="region">
+            <span class="sr-only">Jump to area</span>
+            <select id="region">
+              <option value="" disabled>Jump to area</option>
+              <option value="diablo" selected>Mount Diablo</option>
+              <option value="desolation">Desolation Wilderness</option>
+              <option value="el-cajon">El Cajon Mountain</option>
+              <option value="san-francisco">San Francisco</option>
+              <option value="tahoe">Lake Tahoe</option>
+              <option value="san-diego">San Diego</option>
+            </select>
+          </label>
+        </div>
+      </header>
+      <div id="map" aria-label="Interactive California terrain map">
+        <p id="map-status" role="status">Loading terrain…</p>
+      </div>
+    </main>
+    <script type="module" src="/src/terrain-map/main.js"></script>
+  </body>
+</html>

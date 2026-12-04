@@ -26,6 +26,17 @@ npm run build
 npm run functions:build
 ```
 
+## Terrain map
+
+The `liveDev` Pages deployment serves the standalone terrain comparison at
+`/map`. It opens with the compressed 49 × 49 relief grid. Use the terrain
+selector to compare the current contours at the same camera position.
+
+Built previews read the versioned PMTiles archives from the dedicated preview
+R2 bucket. For Vite development, put the archives in `map-data/` or set
+`VITE_MAP_DATA_URL` to the directory that serves them over HTTP byte ranges.
+The archive names and preview URL are defined in `src/terrain-map/basemap.ts`.
+
 ## Data flow
 
 The dashboard reads weather and map data from D1 first. A browser then asks
