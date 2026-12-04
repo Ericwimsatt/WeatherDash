@@ -17,6 +17,8 @@
     "src",
     "shared",
     "functions",
+    "server",
+    "workers",
     "tests",
     "vite.config.ts",
     "playwright.config.ts",

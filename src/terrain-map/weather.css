@@ -1,0 +1,204 @@
+.map-page__forecast-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  padding: 0;
+}
+
+.map-page__forecast-mode,
+.map-page__forecast-hour {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.map-page__forecast-hour > span {
+  margin-inline: 3px;
+  font-size: .8125rem;
+  color: #365163;
+}
+
+.map-page__forecast-time button,
+.map-page__forecast-time input {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid #a99579;
+  border-radius: 6px;
+  background: var(--map-paper);
+  color: var(--map-ink);
+  font: inherit;
+  font-size: .875rem;
+}
+
+.map-page__forecast-time button {
+  cursor: pointer;
+  color: var(--map-accent);
+}
+
+.map-page__forecast-time button:hover { background: #f3e8d5; }
+
+.map-page__forecast-time button[aria-pressed="true"] {
+  border-color: var(--map-accent);
+  background: var(--map-accent);
+  color: var(--map-paper);
+}
+
+.map-page__forecast-time input:focus-visible {
+  outline: 3px solid var(--map-accent);
+  outline-offset: 2px;
+}
+
+.map-page__temperature {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  padding: 2px 0;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #fff9ed, 0 -1px 2px #fff9ed, 1px 0 #fff9ed, -1px 0 #fff9ed;
+}
+
+.map-page__temperatures {
+  display: flex;
+  align-items: baseline;
+  gap: 1px;
+}
+
+.map-page__temperatures b {
+  font-size: 1.125rem;
+  font-weight: 780;
+  color: #7e202a;
+}
+
+.map-page__temperatures em {
+  font-size: .875rem;
+  font-weight: 550;
+  font-style: normal;
+  color: #124577;
+}
+
+.map-page__temperatures em:not([hidden])::before {
+  content: "/";
+  margin-inline-end: 1px;
+  color: #64523e;
+  font-size: .75rem;
+}
+
+.map-page__secondary,
+.map-page__wind {
+  color: #5c3e00;
+  font-size: .6875rem;
+  font-weight: 650;
+  margin-top: 2px;
+}
+
+.map-page__secondary {
+  display: flex;
+  gap: 5px;
+}
+
+.map-page__secondary:has(> :empty + :empty),
+.map-page__wind:empty {
+  display: none;
+}
+
+.map-page__secondary > :empty {
+  display: none;
+}
+
+.map-page__rain { color: #064860; }
+.map-page__wind { color: #173e50; }
+
+@media (max-width: 520px) {
+  .map-page__temperatures b { font-size: 1rem; }
+  .map-page__temperatures em { font-size: .8125rem; }
+}
+
+.map-page__forecast-caption {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  padding: 0;
+  color: #365163;
+  font-size: .8125rem;
+}
+
+.map-page__forecast-caption a {
+  color: var(--map-accent);
+  text-underline-offset: 2px;
+}
+
+.map-page__weather-key,
+.map-page__weather-key > span {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.map-page__weather-key {
+  gap: 6px 12px;
+}
+
+.map-page__weather-key i {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.map-page__cloud-key { background: #b3c5d0; }
+.map-page__precip-key { background: #1674a3; }
+
+#weather-toolbar {
+  --map-paper: #fffef8;
+  --map-ink: #272a24;
+  --map-accent: #344939;
+  flex-basis: 100%;
+}
+
+.map-weather-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 7px 16px;
+}
+
+.map-page__forecast-time button, .map-page__forecast-time input {
+  border-color: #aeb3a7;
+  min-height: 36px;
+}
+
+.map-page__forecast-time button:focus-visible {
+  outline: 2px solid #345d9d;
+  outline-offset: 2px;
+}
+
+.map-page__forecast-caption { gap: 4px 14px; }
+
+#weather-status {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  left: 10px;
+  max-width: calc(100% - 66px);
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid #d8d9cd;
+  border-radius: 4px;
+  background: #fffef8;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+#weather-status:empty { display: none; }
+
+@media (max-width: 540px) {
+  .map-page__forecast-time { gap: 5px 7px; }
+  .map-page__forecast-time input, .map-page__forecast-time button { min-height: 44px; padding-inline: 7px; }
+}

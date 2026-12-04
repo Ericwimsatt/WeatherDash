@@ -1,4 +1,4 @@
-import { Map, NavigationControl, ScaleControl, addProtocol, setWorkerCount, setWorkerUrl } from "maplibre-gl";
+import { Map, Marker, NavigationControl, ScaleControl, addProtocol, setWorkerCount, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import * as pmtiles from "pmtiles";
@@ -8,6 +8,7 @@ import {
 import { mapTileRequests } from "./tile-requests.ts";
 import { gridLayer } from "./grid-layer.js";
 import "./preview.css";
+import { mountMapWeather } from "./weather.tsx";
 
 const origin = window.location.origin;
 const terrainArchive = mapArchiveUrl(origin, "terrain");
@@ -116,6 +117,7 @@ map.once("load", () => {
     paint: terrainPaint,
   }, "california-water");
   ready = true;
+  mountMapWeather(map, Marker);
   showTerrain();
   updateCamera();
 });

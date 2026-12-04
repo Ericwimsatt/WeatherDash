@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
+import { onRequestGet as readMapTemperature, onRequestPost as postMapTemperature } from "../functions/api/map-temperature.ts";
+import { refreshTemperatureTiles, warmCalifornia } from "../server/map-temperature.ts";
+import { parseTemperatureTile, temperatureReading, weatherFieldAt, type TemperaturePack } from "../shared/map-temperature.ts";
 import { onRequestGet, onRequestPost } from "../functions/api/weather.ts";
 import { onRequestPost as claimRefresh, onRequestGet as refreshStatus } from "../functions/api/weather-refresh.ts";
 import { onRequestGet as readGrid, onRequestPost as writeGrid } from "../functions/api/weather-grid.ts";
@@ -18,6 +21,7 @@ function setup() {
     ),
   );
   sqlite.exec(readFileSync(new URL("../migrations/0002_weather_refresh.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("../migrations/0003_map_temperature.sql", import.meta.url), "utf8"));
   function prepare(sql: string) {
     let values: any[] = [];
     const statement: any = {
@@ -252,4 +256,112 @@ test("API exposes a missing binding as recoverable 503 and rejects oversized bod
   } as any);
   assert.equal(response.status, 413);
   sqlite.close();
+});
+
+
+test("map temperature tiles share a refresh claim and expose saved local-day and UTC-hour temperatures", async () => {
+  const { env, sqlite } = setup();
+  const tile = parseTemperatureTile("10/163/395")!;
+  const hour = Date.parse("2026-12-03T08:00:00Z");
+  let calls = 0;
+  const forecast: typeof fetch = async input => {
+    calls++;
+    const params = new URL(String(input)).searchParams;
+    assert.equal(params.get("timezone"), "auto");
+    assert.deepEqual(params.get("hourly")!.split(","), [
+      "temperature_2m", "uv_index", "wind_speed_10m", "rain", "showers", "cloud_cover", "precipitation",
+    ]);
+    assert.equal(params.get("past_days"), "1");
+    return Response.json(params.get("latitude")!.split(",").map(() => ({
+      elevation: 120, utc_offset_seconds: -28_800,
+      hourly: {
+        time: Array.from({ length: 25 }, (_, i) => (hour + i * HOUR) / 1_000),
+        temperature_2m: Array.from({ length: 25 }, (_, i) => 51 + i),
+        uv_index: [1, 6], wind_speed_10m: [20, 26], cloud_cover: [65, 40],
+        rain: [0, ...Array(24).fill(.02)], showers: [0, ...Array(24).fill(.01)],
+        precipitation: [0, .04],
+      },
+      daily: { time: [hour / 1_000], temperature_2m_max: [63], temperature_2m_min: [48] },
+    })));
+  };
+  const result = await Promise.all(["first", "second"].map(client =>
+    refreshTemperatureTiles(env, [tile], { group: "viewport", client, fetcher: forecast })));
+  assert.equal(calls, 1);
+  assert.equal(result.flatMap(item => item.packs).length, 1);
+
+  const response = await readMapTemperature({
+    env, request: new Request(`${baseUrl}/api/map-temperature?tile=10%2F163%2F395`),
+  } as any);
+  const pack = await response.json() as TemperaturePack;
+  assert.equal(pack.tile, "10/163/395");
+  assert.ok(pack.points.length > 0);
+  const daily = temperatureReading(pack.points[0], { date: "2026-12-03" });
+  assert.equal(daily?.high, 63);
+  assert.equal(daily.low, 48);
+  assert.equal(daily.uv, 6);
+  assert.equal(daily.wind, 26);
+  assert.ok(Math.abs(daily.rain! - .72) < .000001);
+  assert.deepEqual(temperatureReading(pack.points[0], { hour }), { high: 51, low: null, uv: 1, wind: 20, rain: .03 });
+  assert.deepEqual(weatherFieldAt(pack.points[0], hour), { cloud: 65, precipitation: .04 });
+  assert.match(response.headers.get("Cache-Control") ?? "", /max-age/);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM map_temperature_pack").get()?.n, 1);
+});
+
+test("map refresh enforces shared minute limits and provider backoff across tiles", async () => {
+  const { env, sqlite } = setup();
+  const now = Date.now();
+  const minute = Math.floor(now / 60_000) * 60_000;
+  sqlite.prepare("INSERT INTO map_temperature_budget(scope,period,units) VALUES ('provider-minute',?,96)").run(minute);
+  let calls = 0;
+  const fetcher: typeof fetch = async () => {
+    calls++;
+    return new Response(null, { status: 429, headers: { "Retry-After": "900" } });
+  };
+  const tile = parseTemperatureTile("10/163/395")!;
+  await refreshTemperatureTiles(env, [tile], { group: "viewport", client: "one", now, fetcher });
+  assert.equal(calls, 0);
+
+  const resumedAt = now + 60_000;
+  const result = await refreshTemperatureTiles(env, [tile], { group: "viewport", client: "one", now: resumedAt, fetcher });
+  assert.equal(result.retryAt, resumedAt + 900_000);
+  assert.equal(calls, 1);
+  const otherTile = parseTemperatureTile("10/164/395")!;
+  const blocked = await refreshTemperatureTiles(env, [otherTile], { group: "viewport", client: "two", now: resumedAt, fetcher });
+  assert.equal(blocked.retryAt, result.retryAt);
+  assert.equal(calls, 1);
+});
+
+test("map refresh validates and bounds the requested tile IDs", async () => {
+  const { env } = setup();
+  const request = new Request(`${baseUrl}/api/map-temperature`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(["12/9999/123"]),
+  });
+  const response = await postMapTemperature({ env, request } as any);
+  assert.equal(response.status, 400);
+});
+
+
+test("the California warmer fills the coarse layer before any viewport asks for it", async () => {
+  const { env, sqlite } = setup();
+  const now = Date.now();
+  const start = Math.floor(now / HOUR) * HOUR / 1_000;
+  let requests = 0;
+  const fetcher: typeof fetch = async input => {
+    requests++;
+    const count = new URL(String(input)).searchParams.get("latitude")!.split(",").length;
+    return Response.json(Array.from({ length: count }, () => ({
+      elevation: 70, utc_offset_seconds: 0,
+      hourly: { time: [start], temperature_2m: [60], uv_index: [0], wind_speed_10m: [3],
+        rain: [0], showers: [0], cloud_cover: [15], precipitation: [0] },
+      daily: { time: [start], temperature_2m_max: [65], temperature_2m_min: [50] },
+    })));
+  };
+  await warmCalifornia(env, now, fetcher);
+  const warmed = sqlite.prepare("SELECT tile FROM map_temperature_pack ORDER BY tile").all().map(row => row.tile);
+  assert.deepEqual(warmed, ["6/10/23", "6/10/24", "6/10/25", "6/11/23", "6/11/24", "6/11/25", "6/9/23", "6/9/24"]);
+  const initial = requests;
+  assert.ok(initial > 0);
+  await warmCalifornia(env, now + 15 * 60_000, fetcher);
+  assert.equal(requests, initial);
 });

@@ -37,6 +37,22 @@ R2 bucket. For Vite development, put the archives in `map-data/` or set
 `VITE_MAP_DATA_URL` to the directory that serves them over HTTP byte ranges.
 The archive names and preview URL are defined in `src/terrain-map/basemap.ts`.
 
+### Weather on the terrain map
+
+`/map` reads saved weather for the settled view. After ten seconds, it
+requests stale or missing weather tiles. Day and Hour switch the displayed
+readings and the cloud and precipitation layers without requesting new
+tiles. Both terrain modes use the same weather cache.
+
+For local review, run `npm run dev:weather-demo` and open `/map`.
+The demo uses synthetic weather for the map and the regular terrain
+archives. For live weather, apply the local D1 migrations and run
+`npm run preview` alongside `npm run dev`. For a Pages rollout, apply
+migration `0003_map_temperature.sql` to the target D1 database before
+deploying. The optional California warmer uses `wrangler.temperature.jsonc`.
+If using R2 for forecast storage, bind the same bucket as
+`MAP_TEMPERATURE_CACHE` to both the warmer and Pages.
+
 ## Data flow
 
 The dashboard reads weather and map data from D1 first. A browser then asks
