@@ -28,9 +28,8 @@ npm run functions:build
 
 ## Terrain map
 
-The `liveDev` Pages deployment serves the standalone terrain comparison at
-`/map`. It opens with the compressed 49 × 49 relief grid. Use the terrain
-selector to compare the current contours at the same camera position.
+The `liveDev` Pages deployment serves the EricWeather map at `/map` with
+the compressed 49 × 49 relief grid.
 
 Built previews read the versioned PMTiles archives from the dedicated preview
 R2 bucket. For Vite development, put the archives in `map-data/` or set

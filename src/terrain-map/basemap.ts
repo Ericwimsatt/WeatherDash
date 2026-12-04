@@ -1,10 +1,9 @@
-import type { ExpressionSpecification, FillLayerSpecification, FilterSpecification, LayerSpecification, SourceSpecification, StyleSpecification } from "maplibre-gl";
+import type { ExpressionSpecification, FilterSpecification, LayerSpecification, SourceSpecification, StyleSpecification } from "maplibre-gl";
 import content from "./basemap-content.json";
 import terrain from "./regional-terrain.json";
 
 type Bounds = [number, number, number, number];
-export const CALIFORNIA_BOUNDS = terrain.bounds as Bounds;
-export const TERRAIN_MAX_ZOOM = terrain.maxZoom;
+const CALIFORNIA_BOUNDS = terrain.bounds as Bounds;
 export const mapRegions = [
   { id: "san-francisco", name: "San Francisco", bounds: [-122.544, 37.696, -122.346, 37.833] },
   { id: "tahoe", name: "Lake Tahoe", bounds: [-120.29, 38.82, -119.86, 39.28] },
@@ -21,13 +20,10 @@ const majorRoads: ExpressionSpecification = ["all",
 const interstate: ExpressionSpecification = ["==", ["get", "network"], "US:I"];
 const lineJoins = { "line-cap": "round", "line-join": "round" } as const;
 
-const attribution = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
-
 const previewTileRoot = "https://pub-9318404ca15547258665e9814502812e.r2.dev/v1/";
 const archiveNames = {
   world: "world.pmtiles",
   lean: `california-lean-v${terrain.archiveVersion}.pmtiles`,
-  terrain: `california-terrain-v${terrain.archiveVersion}.pmtiles`,
   grid: "california-relief-grid-49.pmtiles",
 };
 
@@ -38,19 +34,11 @@ export function mapArchiveUrl(origin: string, kind: keyof typeof archiveNames) {
   return new URL(archiveNames[kind], root).href;
 }
 
-export const terrainPaint: FillLayerSpecification["paint"] = {
-  "fill-color": ["to-color", ["match", ["get", "park"], 1,
-    ["at", ["get", "tier"], ["literal", terrain.park]],
-    ["at", ["get", "tier"], ["literal", terrain.land]]]],
-  "fill-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0, 9, 1],
-  "fill-opacity-transition": { duration: 0, delay: 0 },
-};
-
 export function basemapStyle(origin: string): StyleSpecification {
   const archive = (kind: "world" | "lean") => `pmtiles://${mapArchiveUrl(origin, kind)}`;
   const sources: Record<string, SourceSpecification> = {
-    world: { type: "vector", url: archive("world"), attribution },
-    california: { type: "vector", url: archive("lean"), bounds: CALIFORNIA_BOUNDS, attribution },
+    world: { type: "vector", url: archive("world") },
+    california: { type: "vector", url: archive("lean"), bounds: CALIFORNIA_BOUNDS },
   };
   const layers: LayerSpecification[] = [
     { id: "sea", type: "background", paint: { "background-color": water } },

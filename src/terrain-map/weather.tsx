@@ -39,30 +39,24 @@ export function mountMapWeather(map: MapLibreMap, MarkerType: typeof Marker) {
     field.show(packs, selection);
     const message = count ? ""
       : !keys.length ? "Zoom in for weather."
-      : pending ? "Looking up saved weather…"
+      : pending ? "Fetching weather"
       : failed ? "Forecasts temporarily unavailable."
-      : packs.some(pack => pack.points.length) ? "No forecasts for this time and view."
+      : packs.some(pack => pack.points.length) ? "Fetching weather"
       : "No saved forecasts here yet.";
     if (status.textContent !== message) status.textContent = message;
   }
 
-  const demo = import.meta.env.DEV && import.meta.env.MODE === "weather-demo";
+  if (import.meta.env.DEV && import.meta.env.MODE === "weather-demo") {
+    document.getElementById("weather-attribution")!.textContent = "Demo forecast";
+  }
+
   function Toolbar() {
     const [display, setDisplay] = useState(selection);
-    return <div className="map-weather-toolbar">
-      <MapTemperatureControls selection={display} onChange={next => {
-        selection = next;
-        setDisplay(next);
-        if (!map.isMoving()) draw();
-      }} />
-      <div className="map-page__forecast-caption">
-        <span>°F · {demo ? "Demo forecast" : <a href="https://open-meteo.com/">Open-Meteo</a>}</span>
-        <div className="map-page__weather-key" aria-label="Forecast layers">
-          <span><i className="map-page__cloud-key" aria-hidden="true" />Cloud cover</span>
-          <span><i className="map-page__precip-key" aria-hidden="true" />Precipitation</span>
-        </div>
-      </div>
-    </div>;
+    return <MapTemperatureControls selection={display} onChange={next => {
+      selection = next;
+      setDisplay(next);
+      if (!map.isMoving()) draw();
+    }} />;
   }
 
   function stop() {

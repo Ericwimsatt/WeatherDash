@@ -86,7 +86,6 @@ const colors = new Float32Array(terrain.land.slice(1).flatMap(hex =>
 export function gridLayer(archive, report) {
   const tiles = new Map();
   let map, program, vao, uniforms, lifecycle;
-  let enabled = true;
   let lastStatus;
   const tileCoordinates = new Float32Array(16);
 
@@ -150,11 +149,6 @@ export function gridLayer(archive, report) {
     id: "compressed-relief",
     type: "custom",
     renderingMode: "2d",
-    setEnabled(value) {
-      enabled = value;
-      if (!value) status("");
-      map.triggerRepaint();
-    },
     onAdd(view, gl) {
       map = view;
       lifecycle = new AbortController();
@@ -172,7 +166,6 @@ export function gridLayer(archive, report) {
       gl.deleteProgram(program);
     },
     render(gl, projection) {
-      if (!enabled) return;
       const zoom = map.getZoom();
       const opacity = Math.max(0, Math.min(1, (zoom - minZoom) / 2));
       if (!opacity) {
